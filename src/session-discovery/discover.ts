@@ -21,10 +21,28 @@ export interface DiscoveryDeps {
   homeDir: string;
   cwd: string;
   interactive: boolean;
+  /**
+   * Bare session UUID of the Claude Code session this process is running inside
+   * (from CLAUDE_CODE_SESSION_ID), or null/absent when not running inside one.
+   * When set, `--input auto` resolves the active session's transcript directly
+   * instead of guessing by mtime.
+   */
+  activeSessionId?: string | null;
 }
 
 /** Two sessions are "ambiguously recent" when their mtimes fall within this window. */
 const AMBIGUITY_WINDOW_MS = 5 * 60 * 1000;
+
+/**
+ * Normalize a CLAUDE_CODE_SESSION_ID env value to the bare UUID used in transcript
+ * filenames. The env-vars docs describe a `session_`-prefixed form while observed
+ * values are bare UUIDs — accept both. Returns null for unset/empty values.
+ */
+export function normalizeSessionId(raw: string | undefined): string | null {
+  if (raw === undefined) return null;
+  const bare = raw.startsWith("session_") ? raw.slice("session_".length) : raw;
+  return bare.length > 0 ? bare : null;
+}
 
 interface Candidate {
   path: string;
@@ -113,6 +131,28 @@ async function askForSelection(
 
 async function resolveAuto(deps: DiscoveryDeps): Promise<string> {
   const dir = resolveProjectSessionDir(deps.cwd, deps.homeDir);
+
+  // When running inside a Claude Code session, the active session's transcript is
+  // known exactly — no mtime guessing. The wash-clone exclusion deliberately does
+  // not apply here: a resumed clone that is now the active session is a legitimate
+  // wash target. The env var can name a file that does not exist (e.g. transcript
+  // persistence disabled by a CLAUDE_CODE_CHILD_SESSION leak), so validate and
+  // fall back rather than trust it blindly.
+  if (deps.activeSessionId) {
+    const activePath = join(dir, `${deps.activeSessionId}.jsonl`);
+    try {
+      await stat(activePath);
+      deps.logger.info(
+        `session-discovery: resolved active session from CLAUDE_CODE_SESSION_ID (${basename(activePath)})`,
+      );
+      return activePath;
+    } catch {
+      deps.logger.warn(
+        `session-discovery: CLAUDE_CODE_SESSION_ID is set but ${basename(activePath)} was not found in ${dir}; falling back to mtime-based discovery`,
+      );
+    }
+  }
+
   const candidates = await listCandidateSessions(dir);
   if (candidates.length === 0) {
     throw new WashAbort(

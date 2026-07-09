@@ -39,7 +39,10 @@ User arguments (may be empty): `$ARGUMENTS`
    ```
    Run it from the root of the project whose session you want to wash (or pass
    `--input <path>`), so it discovers the right session and writes the backup and
-   manifest under that project's `.claude/washes/`.
+   manifest under that project's `.claude/washes/`. When run from inside a Claude
+   Code session, the helper resolves the active session exactly via the
+   `CLAUDE_CODE_SESSION_ID` environment variable — do not work around ambiguity
+   with `--input` unless washing a *different* session than the current one.
 5. **Prefer automatic boundary detection.** Only fall back to `--turn N` if the user
    explicitly insists on a specific turn.
 6. The helper **creates a new whitewashed resumable session clone** — it never edits the

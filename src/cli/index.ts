@@ -10,6 +10,7 @@ import {
   wantsHelp,
   wantsVersion,
 } from "./args.js";
+import { normalizeSessionId } from "../session-discovery/index.js";
 import { runPipeline, type RunDeps } from "./pipeline.js";
 
 export type { WashOptions } from "../core/index.js";
@@ -53,6 +54,12 @@ function fillDeps(partial: Partial<RunDeps> | undefined): RunDeps {
     homeDir: partial?.homeDir ?? homedir(),
     cwd: partial?.cwd ?? process.cwd(),
     interactive: partial?.interactive ?? Boolean(process.stdin.isTTY),
+    // `in` check (not ??) so tests can pass an explicit null to mean "not inside
+    // a Claude Code session" without the real env var leaking through.
+    activeSessionId:
+      partial && "activeSessionId" in partial
+        ? partial.activeSessionId ?? null
+        : normalizeSessionId(process.env.CLAUDE_CODE_SESSION_ID),
     pathHasClaude: partial?.pathHasClaude ?? pathHasClaude,
     confirmReview: partial?.confirmReview ?? confirmReview,
   };

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   discoverSource,
   snapshotCopy,
+  normalizeSessionId,
   resolveProjectSessionDir,
   type DiscoveryDeps,
 } from "../../src/session-discovery/index.js";
@@ -32,6 +33,26 @@ function silentLogger() {
     },
   };
 }
+
+describe("normalizeSessionId", () => {
+  it("strips the documented session_ prefix", () => {
+    expect(normalizeSessionId("session_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")).toBe(
+      "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    );
+  });
+
+  it("passes a bare UUID through unchanged", () => {
+    expect(normalizeSessionId("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")).toBe(
+      "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    );
+  });
+
+  it("returns null for unset, empty, or prefix-only values", () => {
+    expect(normalizeSessionId(undefined)).toBeNull();
+    expect(normalizeSessionId("")).toBeNull();
+    expect(normalizeSessionId("session_")).toBeNull();
+  });
+});
 
 describe("discoverSource + snapshotCopy", () => {
   let home: string;
@@ -122,6 +143,61 @@ describe("discoverSource + snapshotCopy", () => {
     const source = await discoverSource({ input: "auto", deps: deps() });
     expect(source.snapshotPath).not.toBe(source.originalPath);
     expect(await readFile(source.snapshotPath, "utf8")).toBe(NORMAL);
+  });
+
+  it("activeSessionId resolves the active session exactly, ignoring newer files and ambiguity", async () => {
+    const { warnings, logger } = silentLogger();
+    const d: DiscoveryDeps = {
+      ...deps(),
+      logger,
+      activeSessionId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    };
+    await stage(
+      "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl",
+      NORMAL,
+      new Date("2026-07-07T10:00:00Z"),
+    );
+    await stage("newer-a.jsonl", NORMAL, new Date("2026-07-07T20:00:00Z"));
+    await stage("newer-b.jsonl", NORMAL, new Date("2026-07-07T20:01:00Z"));
+
+    const source = await discoverSource({ input: "auto", deps: d });
+    expect(
+      source.originalPath?.endsWith("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl"),
+    ).toBe(true);
+    expect(warnings).toEqual([]);
+  });
+
+  it("activeSessionId with no matching file warns and falls back to mtime discovery", async () => {
+    const { warnings, logger } = silentLogger();
+    const d: DiscoveryDeps = {
+      ...deps(),
+      logger,
+      activeSessionId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    };
+    await stage("old.jsonl", NORMAL, new Date("2026-07-07T10:00:00Z"));
+    await stage("new.jsonl", NORMAL, new Date("2026-07-07T20:00:00Z"));
+
+    const source = await discoverSource({ input: "auto", deps: d });
+    expect(source.originalPath?.endsWith("new.jsonl")).toBe(true);
+    expect(warnings.some((w) => w.includes("CLAUDE_CODE_SESSION_ID"))).toBe(true);
+  });
+
+  it("activeSessionId may target a resumed wash clone (clone exclusion does not apply)", async () => {
+    const d: DiscoveryDeps = {
+      ...deps(),
+      activeSessionId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    };
+    await stage(
+      "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl",
+      CLONE,
+      new Date("2026-07-07T10:00:00Z"),
+    );
+    await stage("other.jsonl", NORMAL, new Date("2026-07-07T20:00:00Z"));
+
+    const source = await discoverSource({ input: "auto", deps: d });
+    expect(
+      source.originalPath?.endsWith("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl"),
+    ).toBe(true);
   });
 
   it("explicit --input path bypasses discovery but still snapshots", async () => {

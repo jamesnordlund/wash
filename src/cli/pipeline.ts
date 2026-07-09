@@ -41,6 +41,8 @@ export interface RunDeps {
   homeDir: string;
   cwd: string;
   interactive: boolean;
+  /** Bare UUID of the enclosing Claude Code session, or null outside one. */
+  activeSessionId?: string | null;
   pathHasClaude: () => boolean;
   confirmReview: () => Promise<boolean>;
 }
@@ -139,6 +141,7 @@ export async function runPipeline(
     homeDir: deps.homeDir,
     cwd: deps.cwd,
     interactive: deps.interactive,
+    activeSessionId: deps.activeSessionId ?? null,
   };
   const source: SessionSource = await discoverSource({
     input: options.input,
