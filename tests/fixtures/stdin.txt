@@ -1,0 +1,4 @@
+User: Summarize what changed in the payment module.
+Assistant: The payment module now retries failed charges up to three times.
+User: Actually, that's not what I asked — I wanted a summary of the diff, not behavior.
+Assistant: Got it. Here is a summary of the diff instead.

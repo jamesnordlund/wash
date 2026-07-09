@@ -1,0 +1,284 @@
+import { describe, it, expect, vi } from "vitest";
+import {
+  ClaudeCliBackend,
+  coarseScan,
+  parseLooseJson,
+  type RunClaudeProcess,
+} from "../../src/analyzer/claude-cli.js";
+import { HeuristicBackend } from "../../src/analyzer/heuristic.js";
+import { parseJsonl } from "../../src/jsonl-parser/index.js";
+import type { AnalyzerInput } from "../../src/analyzer/index.js";
+import { loadFixture, silentLogger } from "../fixtures/load.js";
+
+const parserDeps = { logger: silentLogger };
+
+// These tests exercise the LEGACY single-call path (K=1): no ensemble, no
+// agreement field, one runner invocation per attempt. The K>1 self-consistency
+// ensemble is covered in consistency.test.ts.
+function inputFor(fixture: string): AnalyzerInput {
+  return {
+    transcript: parseJsonl(loadFixture(fixture), parserDeps),
+    mode: "auto",
+    hints: {},
+    repoState: {
+      branch: null,
+      git_status: null,
+      changed_files: [],
+      recent_commits: [],
+      isRepo: false,
+    },
+    samples: 1,
+  };
+}
+
+function ok(stdout: string): { stdout: string; stderr: string; code: number } {
+  return { stdout, stderr: "", code: 0 };
+}
+
+const validEnvelope = JSON.stringify({
+  boundaryCandidates: [
+    { idealIndex: 1, confidence: "high", summary: "onset", evidence: ["model"] },
+  ],
+  verifiedFacts: [{ text: "a user statement", recordIndex: 0 }],
+  openQuestions: [],
+  negativeConstraints: [],
+  resolutionEvidence: { resolved: false, evidence: [] },
+  relevantFiles: [],
+});
+
+describe("ClaudeCliBackend — invalid JSON → repair → heuristic fallback", () => {
+  it("retries exactly once then falls back to the heuristic backend", async () => {
+    const runner = vi.fn<RunClaudeProcess>(async () => ok("this is not json {{{"));
+    const backend = new ClaudeCliBackend({
+      runClaudeProcess: runner,
+      logger: silentLogger,
+    });
+
+    const proposal = await backend.analyze(inputFor("user-correction.jsonl"));
+
+    // First attempt + one repair retry = exactly two runner invocations.
+    expect(runner).toHaveBeenCalledTimes(2);
+    // Fallback proposal matches the heuristic backend's output.
+    const heuristic = await new HeuristicBackend().analyze(
+      inputFor("user-correction.jsonl"),
+    );
+    expect(proposal.boundaryCandidates).toEqual(heuristic.boundaryCandidates);
+  });
+
+  it("no real process is spawned — the injected runner is the only invocation", async () => {
+    const runner = vi.fn<RunClaudeProcess>(async () => ok("garbage"));
+    const backend = new ClaudeCliBackend({
+      runClaudeProcess: runner,
+      logger: silentLogger,
+    });
+    await backend.analyze(inputFor("user-correction.jsonl"));
+    // execFile-based system runner is never reached; only our fake ran.
+    expect(runner).toHaveBeenCalled();
+    for (const call of runner.mock.calls) {
+      expect(call[0]).toEqual(["-p", "--output-format", "json"]);
+    }
+  });
+});
+
+describe("ClaudeCliBackend — valid envelope parses", () => {
+  it("parses a valid canned envelope into a well-formed proposal (no retry)", async () => {
+    const runner = vi.fn<RunClaudeProcess>(async () => ok(validEnvelope));
+    const backend = new ClaudeCliBackend({
+      runClaudeProcess: runner,
+      logger: silentLogger,
+    });
+    const proposal = await backend.analyze(inputFor("user-correction.jsonl"));
+    expect(runner).toHaveBeenCalledTimes(1);
+    expect(proposal.boundaryCandidates).toEqual([
+      {
+        idealIndex: 1,
+        confidence: "high",
+        summary: "onset",
+        evidence: ["model"],
+        strength: 0.9,
+        support: 1,
+      },
+    ]);
+  });
+
+  it("extracts a payload nested in a result envelope", async () => {
+    const wrapped = JSON.stringify({ type: "result", result: validEnvelope });
+    const runner = vi.fn<RunClaudeProcess>(async () => ok(wrapped));
+    const backend = new ClaudeCliBackend({
+      runClaudeProcess: runner,
+      logger: silentLogger,
+    });
+    const proposal = await backend.analyze(inputFor("user-correction.jsonl"));
+    expect(runner).toHaveBeenCalledTimes(1);
+    expect(proposal.boundaryCandidates.length).toBe(1);
+  });
+});
+
+describe("ClaudeCliBackend — shape mismatch degrades safely", () => {
+  it("treats a well-formed-but-wrong-shape reply as invalid → repair → fallback", async () => {
+    // Valid JSON, but not a proposal (no boundaryCandidates array).
+    const runner = vi.fn<RunClaudeProcess>(async () =>
+      ok(JSON.stringify({ unexpected: "envelope", value: 42 })),
+    );
+    const backend = new ClaudeCliBackend({
+      runClaudeProcess: runner,
+      logger: silentLogger,
+    });
+    const proposal = await backend.analyze(inputFor("user-correction.jsonl"));
+    expect(runner).toHaveBeenCalledTimes(2);
+    const heuristic = await new HeuristicBackend().analyze(
+      inputFor("user-correction.jsonl"),
+    );
+    expect(proposal.boundaryCandidates).toEqual(heuristic.boundaryCandidates);
+  });
+
+  it("does not crash on a non-zero exit code", async () => {
+    const runner = vi.fn<RunClaudeProcess>(async () => ({
+      stdout: "",
+      stderr: "boom",
+      code: 1,
+    }));
+    const backend = new ClaudeCliBackend({
+      runClaudeProcess: runner,
+      logger: silentLogger,
+    });
+    const proposal = await backend.analyze(inputFor("user-correction.jsonl"));
+    expect(runner).toHaveBeenCalledTimes(2);
+    expect(proposal).toBeTruthy();
+  });
+});
+
+describe("parseLooseJson — tolerant salvage of model text", () => {
+  it("parses raw JSON directly", () => {
+    expect(parseLooseJson('{"a":1}')).toEqual({ a: 1 });
+  });
+
+  it("strips a ```json fence", () => {
+    const s = '```json\n{"a":1}\n```';
+    expect(parseLooseJson(s)).toEqual({ a: 1 });
+  });
+
+  it("strips a bare ``` fence", () => {
+    const s = '```\n{"a":1}\n```';
+    expect(parseLooseJson(s)).toEqual({ a: 1 });
+  });
+
+  it("extracts the first balanced object from surrounding prose", () => {
+    const s = 'Here is the result: {"a":{"b":2}} — hope that helps!';
+    expect(parseLooseJson(s)).toEqual({ a: { b: 2 } });
+  });
+
+  it("respects strings/escapes when brace-matching", () => {
+    const s = 'prose {"k":"a } { \\" b"} tail';
+    expect(parseLooseJson(s)).toEqual({ k: 'a } { " b' });
+  });
+
+  it("returns null on unparseable garbage", () => {
+    expect(parseLooseJson("this is not json {{{")).toBeNull();
+  });
+});
+
+describe("ClaudeCliBackend — extractPayload salvages realistic output", () => {
+  it("salvages a ```json-fenced result string", async () => {
+    const wrapped = JSON.stringify({
+      type: "result",
+      is_error: false,
+      result: "```json\n" + validEnvelope + "\n```",
+      session_id: "abc",
+    });
+    const runner = vi.fn<RunClaudeProcess>(async () => ok(wrapped));
+    const backend = new ClaudeCliBackend({
+      runClaudeProcess: runner,
+      logger: silentLogger,
+    });
+    const proposal = await backend.analyze(inputFor("user-correction.jsonl"));
+    expect(runner).toHaveBeenCalledTimes(1);
+    expect(proposal.boundaryCandidates.length).toBe(1);
+  });
+
+  it("salvages a prose-wrapped result with a {…} block", async () => {
+    const wrapped = JSON.stringify({
+      type: "result",
+      result: `Sure, here you go: ${validEnvelope} Let me know if you need more.`,
+    });
+    const runner = vi.fn<RunClaudeProcess>(async () => ok(wrapped));
+    const backend = new ClaudeCliBackend({
+      runClaudeProcess: runner,
+      logger: silentLogger,
+    });
+    const proposal = await backend.analyze(inputFor("user-correction.jsonl"));
+    expect(runner).toHaveBeenCalledTimes(1);
+    expect(proposal.boundaryCandidates.length).toBe(1);
+  });
+
+  it("salvages a content array-of-text-blocks envelope", async () => {
+    const wrapped = JSON.stringify({
+      type: "message",
+      content: [
+        { type: "text", text: validEnvelope.slice(0, 20) },
+        { type: "text", text: validEnvelope.slice(20) },
+      ],
+    });
+    const runner = vi.fn<RunClaudeProcess>(async () => ok(wrapped));
+    const backend = new ClaudeCliBackend({
+      runClaudeProcess: runner,
+      logger: silentLogger,
+    });
+    const proposal = await backend.analyze(inputFor("user-correction.jsonl"));
+    expect(runner).toHaveBeenCalledTimes(1);
+    expect(proposal.boundaryCandidates.length).toBe(1);
+  });
+
+  it("accepts a bare proposal object with no envelope", async () => {
+    const runner = vi.fn<RunClaudeProcess>(async () => ok(validEnvelope));
+    const backend = new ClaudeCliBackend({
+      runClaudeProcess: runner,
+      logger: silentLogger,
+    });
+    const proposal = await backend.analyze(inputFor("user-correction.jsonl"));
+    expect(runner).toHaveBeenCalledTimes(1);
+    expect(proposal.boundaryCandidates.length).toBe(1);
+  });
+
+  it("falls back on genuinely unparseable result text (repair then heuristic)", async () => {
+    const wrapped = JSON.stringify({ type: "result", result: "no json here {{{" });
+    const runner = vi.fn<RunClaudeProcess>(async () => ok(wrapped));
+    const backend = new ClaudeCliBackend({
+      runClaudeProcess: runner,
+      logger: silentLogger,
+    });
+    const proposal = await backend.analyze(inputFor("user-correction.jsonl"));
+    expect(runner).toHaveBeenCalledTimes(2);
+    const heuristic = await new HeuristicBackend().analyze(
+      inputFor("user-correction.jsonl"),
+    );
+    expect(proposal.boundaryCandidates).toEqual(heuristic.boundaryCandidates);
+  });
+});
+
+describe("ClaudeCliBackend — buildPrompt specifies schema and includes content", () => {
+  it("prompt carries the boundaryCandidates schema key and record content", async () => {
+    let captured = "";
+    const runner = vi.fn<RunClaudeProcess>(async (_args, prompt) => {
+      captured = prompt;
+      return ok(validEnvelope);
+    });
+    const backend = new ClaudeCliBackend({
+      runClaudeProcess: runner,
+      logger: silentLogger,
+    });
+    await backend.analyze(inputFor("user-correction.jsonl"));
+
+    expect(captured).toContain("boundaryCandidates");
+    expect(captured).toContain("Return ONLY a single JSON object");
+    // At least one record's content snippet is present (index-labelled line).
+    expect(captured).toMatch(/#\d+ \w+.*: \S/);
+  });
+});
+
+describe("coarseScan — long-transcript windowing", () => {
+  it("returns a single window for short transcripts", () => {
+    const windows = coarseScan(inputFor("user-correction.jsonl"));
+    expect(windows).toEqual([{ start: 0, end: 4 }]);
+  });
+});

@@ -1,0 +1,11 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`--review output snapshot > matches the review report snapshot 1`] = `
+[
+  "--- review: confirm before writing ---",
+  "selected boundary: preserve_through=0 remove_from=1 confidence=medium",
+  "1 alternative boundary(ies):",
+  "  [conservative] Preserve through record 1 (assistant) — keeps more context; risks retaining some contamination",
+  "proposed replacement tail (open):",
+]
+`;

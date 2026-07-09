@@ -1,0 +1,59 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`contract surface > locks the CLI flag set (snapshot) 1`] = `
+[
+  "--after",
+  "--aggressive",
+  "--avoid",
+  "--before",
+  "--compress-prefix",
+  "--conservative",
+  "--consistency",
+  "--distill-all",
+  "--distill-prefix",
+  "--dry-run",
+  "--force",
+  "--help",
+  "--heuristics-only",
+  "--hint",
+  "--input",
+  "--keep",
+  "--mode",
+  "--no-model",
+  "--output-dir",
+  "--preserve-user-turns",
+  "--provider",
+  "--resume-smoke-test",
+  "--review",
+  "--rewrite-happy-path",
+  "--samples",
+  "--since",
+  "--token-cap",
+  "--turn",
+  "--version",
+]
+`;
+
+exports[`contract surface > locks the manifest v0.1 top-level JSON keys (snapshot) 1`] = `
+[
+  "version",
+  "created_at",
+  "mode",
+  "source_session",
+  "whitewashed_session",
+  "boundary",
+  "replacement_tail",
+  "verified_facts",
+  "failed_paths_to_avoid",
+  "corrected_conclusions",
+  "open_questions",
+  "relevant_files",
+  "commands_and_tests",
+  "repo_state",
+  "schema_fingerprint",
+  "disk_reconciliation",
+  "distillation",
+]
+`;
+
+exports[`contract surface > locks the output filename convention (no colon; NTFS-safe) 1`] = `"^\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}Z-wash\\.(json|md)$"`;

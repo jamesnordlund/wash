@@ -1,0 +1,2 @@
+{"type":"user","uuid":"w0-0","parentUuid":null,"sessionId":"sess-w0","cwd":"/repo","gitBranch":"main","version":"1.2.3","timestamp":"2026-07-07T18:00:00Z","userType":"external","isSidechain":false,"message":{"role":"user","content":"/wash open"}}
+{"type":"system","subtype":"local_command","uuid":"w0-1","parentUuid":"w0-0","sessionId":"sess-w0","version":"1.2.3","command":"/wash","content":"Running /wash open"}

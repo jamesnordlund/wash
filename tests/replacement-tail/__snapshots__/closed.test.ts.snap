@@ -1,0 +1,19 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`generateTail — closed mode > matches the closed-mode snapshot 1`] = `
+"I have already determined the successful route at a high level.
+
+Use this as the canonical direction:
+- keep the parser line-based and add a thin classifier
+- the resume smoke test passed on the reconstructed clone
+
+Do not revisit:
+- rewriting the parser as a state machine
+
+I know the following facts are relevant:
+- zero runtime dependencies is a hard requirement
+
+The changes from the ruled-out approach have already been reverted; the working tree is clean with respect to it.
+
+Please continue from this direction and avoid re-opening the ruled-out alternatives unless new evidence requires it."
+`;

@@ -1,0 +1,100 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`buildManifest — v0.1 shape > matches the manifest JSON snapshot with a fixed clock created_at 1`] = `
+"{
+  "version": "0.1",
+  "created_at": "2026-07-07T21:14:33.000Z",
+  "mode": "auto",
+  "source_session": {
+    "type": "jsonl",
+    "path": "/home/u/.claude/projects/-p/src-session.jsonl",
+    "session_id": "src-session-id"
+  },
+  "whitewashed_session": {
+    "path": "/home/u/.claude/projects/-p/new-uuid.jsonl",
+    "session_id": "new-uuid",
+    "resume_command": "claude --resume new-uuid"
+  },
+  "boundary": {
+    "strategy": "auto",
+    "confidence": "high",
+    "force_review": false,
+    "confidence_reasons": [],
+    "preserve_through": {
+      "message_index": 4,
+      "summary": "record 4 (user)"
+    },
+    "remove_from": {
+      "message_index": 5,
+      "summary": "record 5 (assistant)"
+    },
+    "evidence": [
+      "first user correction at record 5"
+    ],
+    "risks": [],
+    "alternatives": []
+  },
+  "replacement_tail": {
+    "synthetic_user_message": "I have already ruled out the state-machine rewrite.",
+    "synthetic_assistant_message": "Understood. I will treat the ruled-out paths as constraints.",
+    "records_written": 2,
+    "active_context_mentions_prior_agent_failure": false
+  },
+  "verified_facts": [
+    {
+      "claim": "zero runtime deps is required",
+      "evidence": "user statement",
+      "confidence": "medium"
+    }
+  ],
+  "failed_paths_to_avoid": [
+    {
+      "path": "state-machine rewrite",
+      "why_bad": "tests failed",
+      "evidence": "tests failed",
+      "repo_cleanup_needed": "yes"
+    }
+  ],
+  "corrected_conclusions": [],
+  "open_questions": [
+    "snap forward or backward on ties?"
+  ],
+  "relevant_files": [
+    "src/parser.ts"
+  ],
+  "commands_and_tests": [
+    {
+      "command": "npm test",
+      "result": "pass",
+      "notes": ""
+    }
+  ],
+  "repo_state": {
+    "branch": "main",
+    "git_status": " M src/parser.ts",
+    "changed_files": [
+      "src/parser.ts"
+    ],
+    "recent_commits": [
+      "abc123 initial"
+    ]
+  },
+  "schema_fingerprint": {
+    "cli_version": "1.2.3",
+    "observed_record_types": [
+      "user",
+      "assistant"
+    ]
+  },
+  "disk_reconciliation": {
+    "working_tree_contains_failed_path_changes": "yes",
+    "action_taken": "none",
+    "described_in_replacement_tail": true
+  },
+  "distillation": {
+    "prefix_distilled": false,
+    "tail_replaced": true,
+    "happy_path_rewrite": false
+  }
+}"
+`;

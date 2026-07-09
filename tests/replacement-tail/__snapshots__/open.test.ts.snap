@@ -1,0 +1,26 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`generateTail — open mode > matches the open-mode snapshot 1`] = `
+"I want to continue from the current valid project/session context, but I need to steer the work away from a path I have already ruled out.
+
+I know the following path does not work:
+- rewriting the parser as a state machine
+
+Do not spend more time on:
+- adding a new runtime dependency for tokenization
+- changing the on-disk record schema
+- rewriting the parser as a state machine
+
+I know the following facts are relevant:
+- the CLI must run with zero runtime dependencies
+- sessions are stored as JSONL under the project dir
+
+Open questions:
+- should the boundary snap forward or backward on ties?
+
+The working tree currently contains partial changes from the ruled-out approach in src/parser.ts. Revert or reconcile them before proceeding.
+
+Please re-evaluate from this point and find a different route. Prefer the smallest change that satisfies the original requirement. Before editing, briefly state the plan and the evidence you are using."
+`;
+
+exports[`generateTail — open mode > matches the open-mode snapshot 2`] = `"Understood. I will treat the ruled-out paths as constraints from you, preserve the verified facts, and look for a different implementation route before making changes."`;

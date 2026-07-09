@@ -1,0 +1,68 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import type { CloneRequest, CloneResult, CloneWriter, CloneWriterDeps } from "./index.js";
+
+function washTimestamp(now: Date): string {
+  return now.toISOString().slice(0, 19).replace(/:/g, "-") + "Z";
+}
+
+/**
+ * Degraded writer: when a full JSONL clone cannot be produced,
+ * emit a continuation file carrying the synthetic tail plus manual resume
+ * instructions, and flag the result as degraded so the pipeline surfaces the
+ * limitation instead of a resumable session id. Never touches the original.
+ */
+export const ContinuationFallbackWriter: CloneWriter = {
+  kind: "continuation-fallback",
+
+  async write(req: CloneRequest, deps: CloneWriterDeps): Promise<CloneResult> {
+    const dir = dirname(req.source.originalPath ?? req.source.snapshotPath);
+    const ts = washTimestamp(deps.clock.now());
+    const clonePath = join(dir, `${ts}-continuation.md`);
+
+    const parts = [
+      "# Whitewash continuation (degraded)",
+      "",
+      "A full JSONL clone could not be produced. Resume manually from the",
+      "original session, then paste the corrective context below as your next turn.",
+      "",
+      "## Corrective context (paste as the next user message)",
+      "",
+      req.tail.syntheticUserMessage,
+    ];
+    if (req.tail.syntheticAssistantMessage !== null) {
+      parts.push("", "## Suggested acknowledgment", "", req.tail.syntheticAssistantMessage);
+    }
+
+    await mkdir(dir, { recursive: true });
+    await writeFile(clonePath, parts.join("\n") + "\n", "utf8");
+
+    deps.logger.warn(
+      `clone-writer: degraded continuation written to ${clonePath}`,
+    );
+
+    return {
+      clonePath,
+      newSessionId: req.newSessionId,
+      backupPath: "",
+      degraded: true,
+    };
+  },
+};
+
+/**
+ * Documented alternative: `claude --fork-session` produces
+ * a prefix-preserving copy under a new session id, but copies the tail verbatim —
+ * it cannot substitute a synthetic corrective tail, which is the point of `/wash`.
+ * Retained as a documented stub; not wired into `selectCloneWriter`.
+ */
+export const ForkSessionAdapter: CloneWriter = {
+  kind: "fork-session",
+
+  async write(req: CloneRequest, _deps: CloneWriterDeps): Promise<CloneResult> {
+    void req;
+    throw new Error(
+      "ForkSessionAdapter is a documented stub: native --fork-session cannot substitute a synthetic corrective tail; use JsonlCloneWriter.",
+    );
+  },
+};

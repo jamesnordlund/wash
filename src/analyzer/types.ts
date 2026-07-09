@@ -1,0 +1,76 @@
+import type { Confidence, WashMode, Hints, Logger } from "../core/index.js";
+import type { ParsedTranscript } from "../transcript-model/index.js";
+import type { RepoState } from "../repo-state/index.js";
+
+export type { Hints };
+
+export interface AnalyzerInput {
+  transcript: ParsedTranscript;
+  mode: WashMode;
+  hints: Hints;
+  repoState: RepoState;
+  /**
+   * Model-path self-consistency K (default DEFAULT_SAMPLES=3, capped MAX_SAMPLES=5);
+   * absent or <=1 disables the ensemble (single call = old behavior). Heuristic ignores.
+   */
+  samples?: number;
+}
+
+export interface ClassifiedItem {
+  text: string;
+  recordIndex: number;
+  evidence?: string;
+}
+
+export interface BoundaryCandidate {
+  idealIndex: number;
+  confidence: Confidence;
+  summary: string;
+  evidence: string[];
+  tradeoff?: string;
+  /** 0–1 normalized strength of THIS candidate's signal (calibration; optional). */
+  strength?: number;
+  /** Count of DISTINCT corroborating signal types for this region (optional). */
+  support?: number;
+}
+
+export interface AnalyzerProposal {
+  verifiedFacts: ClassifiedItem[];
+  userInstructions: ClassifiedItem[];
+  agentSpeculation: ClassifiedItem[];
+  failedHypotheses: ClassifiedItem[];
+  refutedHypotheses: ClassifiedItem[];
+  toolObservations: ClassifiedItem[];
+  testResults: {
+    command: string;
+    result: "pass" | "fail" | "unknown";
+    recordIndex: number;
+  }[];
+  codeEdits: ClassifiedItem[];
+  revertedEdits: ClassifiedItem[];
+  openQuestions: string[];
+  negativeConstraints: string[];
+  boundaryCandidates: BoundaryCandidate[];
+  resolutionEvidence: { resolved: boolean; evidence: string[] };
+  relevantFiles: string[];
+  /** Self-consistency: agreementFraction of the consensus onset (0–1; additive, optional). */
+  agreement?: number;
+  /** Self-consistency: number of VALID samples aggregated (additive, optional). */
+  sampleCount?: number;
+}
+
+export interface AnalyzerBackend {
+  readonly name: "heuristic" | "claude-cli" | "mock";
+  analyze(input: AnalyzerInput): Promise<AnalyzerProposal>;
+}
+
+export interface BackendSelectionDeps {
+  logger: Logger;
+  pathHasClaude: () => boolean;
+  forceHeuristics: boolean;
+  /**
+   * Injectable factory for the model backend. Kept injectable so tests never
+   * reference the real `claude` process.
+   */
+  makeModelBackend?: () => AnalyzerBackend;
+}

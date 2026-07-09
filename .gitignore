@@ -1,0 +1,10 @@
+# Whitewashed sessions, manifests, and backups written by /wash — may contain secrets
+.claude/washes/
+
+# Working specification — kept locally, not committed (not durable over time)
+spec/
+CLAUDE.md
+
+# Installed dependencies and compiled output
+node_modules/
+dist/
