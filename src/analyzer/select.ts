@@ -15,7 +15,7 @@ export function selectBackend(deps: BackendSelectionDeps): AnalyzerBackend {
     return new HeuristicBackend();
   }
   if (deps.pathHasClaude()) {
-    deps.logger.info("analyzer: claude on PATH; using model backend");
+    deps.logger.info("analyzer: found claude on PATH; using model backend");
     if (deps.makeModelBackend) {
       return deps.makeModelBackend();
     }
@@ -24,5 +24,6 @@ export function selectBackend(deps: BackendSelectionDeps): AnalyzerBackend {
       logger: deps.logger,
     });
   }
+  deps.logger.info("analyzer: claude not found on PATH; using heuristic backend");
   return new HeuristicBackend();
 }
