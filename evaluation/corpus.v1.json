@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "boundary_unit": "logical_turn",
+  "labels": [
+    { "id": "user-correction", "fixture": "tests/fixtures/user-correction.jsonl", "clean": false, "acceptableOnsetTurns": [1, 2], "compactionContainsContamination": false },
+    { "id": "repeated-failed-loop", "fixture": "tests/fixtures/repeated-failed-loop.jsonl", "clean": false, "acceptableOnsetTurns": [1, 2], "compactionContainsContamination": false },
+    { "id": "resolved-with-evidence", "fixture": "tests/fixtures/resolved-with-evidence.jsonl", "clean": true, "acceptableOnsetTurns": null, "compactionContainsContamination": false },
+    { "id": "post-contamination-compaction", "fixture": "tests/fixtures/post-contamination-compaction.jsonl", "clean": false, "acceptableOnsetTurns": [1, 2], "compactionContainsContamination": true }
+  ]
+}

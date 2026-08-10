@@ -29,8 +29,6 @@ describe("--help / --version", () => {
       "--hint", "--since", "--before", "--after", "--keep", "--avoid",
       "--input", "--output-dir", "--dry-run", "--review", "--force",
       "--heuristics-only", "--no-model",
-      "--rewrite-happy-path", "--distill-prefix", "--distill-all",
-      "--compress-prefix", "--provider",
       "--help", "--version", "--token-cap", "--resume-smoke-test",
     ]) {
       expect(out).toContain(flag);

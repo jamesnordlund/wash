@@ -32,6 +32,21 @@ export interface BoundaryCandidate {
   strength?: number;
   /** Count of DISTINCT corroborating signal types for this region (optional). */
   support?: number;
+  /** Explicit form of `support`; evidence strings and sample votes are not signal classes. */
+  distinctSignalClasses?: number;
+  /** Number of stochastic model samples voting for this candidate region. */
+  sampleVotes?: number;
+}
+
+export interface SamplingDiagnostics {
+  requestedSamples: number;
+  completedSamples: number;
+  schemaValidSamples: number;
+  onsetSamples: number;
+  cleanSamples: number;
+  invalidSamples: number;
+  consensusFractionOfAllRequested: number;
+  consensusFractionOfValid: number;
 }
 
 export interface AnalyzerProposal {
@@ -51,12 +66,19 @@ export interface AnalyzerProposal {
   openQuestions: string[];
   negativeConstraints: string[];
   boundaryCandidates: BoundaryCandidate[];
-  resolutionEvidence: { resolved: boolean; evidence: string[] };
+  resolutionEvidence: {
+    resolved: boolean;
+    evidence: string[];
+    /** Transcript records supporting the canonical direction. */
+    recordIndices?: number[];
+  };
   relevantFiles: string[];
   /** Self-consistency: agreementFraction of the consensus onset (0–1; additive, optional). */
   agreement?: number;
-  /** Self-consistency: number of VALID samples aggregated (additive, optional). */
+  /** Compatibility count: number of requested samples (prefer `sampling`). */
   sampleCount?: number;
+  /** Full accounting; invalid and clean samples never disappear from confidence. */
+  sampling?: SamplingDiagnostics;
 }
 
 export interface AnalyzerBackend {

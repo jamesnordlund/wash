@@ -110,9 +110,9 @@ describe("lintForbiddenPhrases", () => {
     const tail = generateTail(
       decision(),
       proposal({
-        negativeConstraints: [
-          "the prior agent kept editing the same file", // forbidden -> must be dropped
-          "adding a runtime dependency", // clean -> must survive
+        failedHypotheses: [
+          { text: "the prior agent kept editing the same file", recordIndex: 1 },
+          { text: "adding a runtime dependency", recordIndex: 2 },
         ],
       }),
       cleanClause(),

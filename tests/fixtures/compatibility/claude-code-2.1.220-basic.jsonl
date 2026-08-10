@@ -1,0 +1,5 @@
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-08-09T12:00:00.000Z","sessionId":"compat-session","content":"Sanitized compatibility fixture request."}
+{"type":"queue-operation","operation":"dequeue","timestamp":"2026-08-09T12:00:00.001Z","sessionId":"compat-session"}
+{"type":"user","uuid":"compat-u0","parentUuid":null,"sessionId":"compat-session","version":"2.1.220","timestamp":"2026-08-09T12:00:00.000Z","userType":"external","isSidechain":false,"message":{"role":"user","content":"Sanitized compatibility fixture request."}}
+{"type":"assistant","uuid":"compat-a0","parentUuid":"compat-u0","sessionId":"compat-session","version":"2.1.220","timestamp":"2026-08-09T12:00:01.000Z","isSidechain":false,"requestId":"compat-request","message":{"role":"assistant","id":"compat-message","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Sanitized compatibility fixture response."}]}}
+{"type":"last-prompt","lastPrompt":"Sanitized compatibility fixture request.","sessionId":"compat-session","leafUuid":"compat-a0"}

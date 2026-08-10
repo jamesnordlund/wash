@@ -1,6 +1,12 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile, mkdtemp, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { CloneRequest, CloneResult, CloneWriter, CloneWriterDeps } from "./index.js";
+import type {
+  CloneRequest,
+  CloneResult,
+  CloneWriter,
+  CloneWriterDeps,
+  StagedCloneResult,
+} from "./index.js";
 
 function washTimestamp(now: Date): string {
   return now.toISOString().slice(0, 19).replace(/:/g, "-") + "Z";
@@ -15,10 +21,12 @@ function washTimestamp(now: Date): string {
 export const ContinuationFallbackWriter: CloneWriter = {
   kind: "continuation-fallback",
 
-  async write(req: CloneRequest, deps: CloneWriterDeps): Promise<CloneResult> {
+  async stage(req: CloneRequest, deps: CloneWriterDeps): Promise<StagedCloneResult> {
     const dir = dirname(req.source.originalPath ?? req.source.snapshotPath);
     const ts = washTimestamp(deps.clock.now());
     const clonePath = join(dir, `${ts}-continuation.md`);
+    const stagingDir = await mkdtemp(join(dir, ".wash-stage-continuation-"));
+    const candidatePath = join(stagingDir, `${ts}-continuation.md`);
 
     const parts = [
       "# Whitewash continuation (degraded)",
@@ -35,18 +43,43 @@ export const ContinuationFallbackWriter: CloneWriter = {
     }
 
     await mkdir(dir, { recursive: true });
-    await writeFile(clonePath, parts.join("\n") + "\n", "utf8");
+    await writeFile(candidatePath, parts.join("\n") + "\n", {
+      encoding: "utf8",
+      mode: 0o600,
+    });
 
     deps.logger.warn(
-      `clone-writer: degraded continuation written to ${clonePath}`,
+      "clone-writer: degraded continuation staged privately",
     );
 
     return {
+      candidatePath,
       clonePath,
       newSessionId: req.newSessionId,
       backupPath: "",
       degraded: true,
+      stagingDir,
+      expectedLeafUuid: "",
     };
+  },
+
+  async publish(staged: StagedCloneResult, _deps: CloneWriterDeps): Promise<CloneResult> {
+    await rename(staged.candidatePath, staged.clonePath);
+    await rm(staged.stagingDir, { recursive: true, force: true });
+    return {
+      clonePath: staged.clonePath,
+      newSessionId: staged.newSessionId,
+      backupPath: staged.backupPath,
+      degraded: staged.degraded,
+      expectedLeafUuid: staged.expectedLeafUuid,
+    };
+  },
+
+  async discard(staged: StagedCloneResult, _deps: CloneWriterDeps): Promise<void> {
+    await rm(staged.stagingDir, { recursive: true, force: true });
+  },
+  async retract(published: CloneResult, _deps: CloneWriterDeps): Promise<void> {
+    await rm(published.clonePath, { force: true });
   },
 };
 
@@ -59,10 +92,15 @@ export const ContinuationFallbackWriter: CloneWriter = {
 export const ForkSessionAdapter: CloneWriter = {
   kind: "fork-session",
 
-  async write(req: CloneRequest, _deps: CloneWriterDeps): Promise<CloneResult> {
+  async stage(req: CloneRequest, _deps: CloneWriterDeps): Promise<StagedCloneResult> {
     void req;
     throw new Error(
       "ForkSessionAdapter is a documented stub: native --fork-session cannot substitute a synthetic corrective tail; use JsonlCloneWriter.",
     );
   },
+  async publish(_staged: StagedCloneResult, _deps: CloneWriterDeps): Promise<CloneResult> {
+    throw new Error("ForkSessionAdapter cannot publish a staged clone");
+  },
+  async discard(_staged: StagedCloneResult, _deps: CloneWriterDeps): Promise<void> {},
+  async retract(_published: CloneResult, _deps: CloneWriterDeps): Promise<void> {},
 };

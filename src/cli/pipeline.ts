@@ -1,7 +1,8 @@
 import { isAbsolute, join } from "node:path";
-import type { Clock, Logger, UuidGen, WashOptions } from "../core/index.js";
+import { WashAbort, type Clock, type Logger, type UuidGen, type WashOptions } from "../core/index.js";
 import {
   discoverSource,
+  disposeSource,
   type DiscoveryDeps,
   type SessionSource,
 } from "../session-discovery/index.js";
@@ -16,22 +17,41 @@ import {
 } from "../analyzer/index.js";
 import {
   detectBoundary,
+  selectReviewedBoundary,
   CLEAN_REMOVAL_FLOOR,
   CORROBORATION_MEDIUM,
 } from "../boundary-detector/index.js";
 import { reconcile } from "../disk-reconciliation/index.js";
-import { generateTail } from "../replacement-tail/index.js";
-import { selectCloneWriter } from "../clone-writer/index.js";
-import { buildManifest, writeManifest } from "../manifest/index.js";
+import {
+  applyTailReview,
+  generateTail,
+  type TailClaimEdit,
+} from "../replacement-tail/index.js";
+import {
+  recognizeClaudeSession,
+  selectCloneWriter,
+  type CloneResult,
+  type CloneWriter,
+} from "../clone-writer/index.js";
+import {
+  buildManifest,
+  discardManifest,
+  publishManifest,
+  stageManifest,
+} from "../manifest/index.js";
 import {
   validateClone,
   writeErrorReport,
   hashFile,
+  checkOriginalUnmodified,
+  resumeSmokeTest,
+  type ValidationReport,
 } from "../validation/index.js";
 import type { BoundaryDecision } from "../boundary-detector/index.js";
 import type { ReplacementTail } from "../replacement-tail/index.js";
 import { modifiedRegionSchemaCheck } from "./schema-check.js";
 import { ensureGitignore } from "./gitignore.js";
+import { buildWashPlan } from "../wash-plan/index.js";
 
 export interface RunDeps {
   clock: Clock;
@@ -45,6 +65,22 @@ export interface RunDeps {
   activeSessionId?: string | null;
   pathHasClaude: () => boolean;
   confirmReview: () => Promise<boolean>;
+  reviewWash?: (
+    decision: BoundaryDecision,
+    tail: ReplacementTail,
+  ) => Promise<ReviewResponse>;
+  runResumeSmokeTest?: (
+    sessionId: string,
+    cwd: string,
+    expectedPriorUserMessage: string,
+  ) => Promise<boolean>;
+  cloneWriter?: CloneWriter;
+}
+
+export interface ReviewResponse {
+  approved: boolean;
+  boundaryId?: string;
+  claimEdits?: TailClaimEdit[];
 }
 
 const EXIT_OK = 0;
@@ -56,26 +92,45 @@ const EXIT_ABORT = 3;
 const CLEAN_STRENGTH_FLOOR = 0.3;
 
 const OVERRIDE_HINT =
-  "To wash anyway, pass --force, an explicit --turn N, or a hint (e.g. --hint \"…\").";
+  "To wash anyway, pass --force, an explicit --turn N, or an explicit cut hint (--since/--before/--after/--avoid).";
 
-function hasHint(hints: WashOptions["hints"]): boolean {
+function hasContaminationAssertingHint(hints: WashOptions["hints"]): boolean {
   return Boolean(
-    hints.free || hints.since || hints.before || hints.after || hints.keep || hints.avoid,
+    hints.since || hints.before || hints.after || hints.avoid,
   );
 }
 
 /**
  * The user has asserted contamination exists: --force, an
- * explicit --turn, or any semantic hint. When true, BOTH clean-session gates are
+ * explicit --turn, or an onset/cut hint. Free context and --keep constrain an
+ * already-detected wash but do not themselves assert contamination. When true,
+ * BOTH clean-session gates are
  * skipped so the normal wash proceeds. Keeps the escape hatch trivial to reason
  * about: a clean verdict is only reached on a fully-automatic run.
  */
 function bypassCleanGates(options: WashOptions): boolean {
-  return options.force || options.turn !== null || hasHint(options.hints);
+  return options.force || options.turn !== null || hasContaminationAssertingHint(options.hints);
 }
 
 function resolveOutputDir(cwd: string, outputDir: string): string {
   return isAbsolute(outputDir) ? outputDir : join(cwd, outputDir);
+}
+
+async function writeFailureReport(
+  report: ValidationReport,
+  outDir: string,
+  deps: Pick<RunDeps, "clock" | "cwd" | "logger">,
+): Promise<string> {
+  try {
+    return await writeErrorReport(report, outDir, { clock: deps.clock });
+  } catch (error) {
+    const fallback = join(deps.cwd, ".claude", "washes");
+    if (fallback === outDir) throw error;
+    deps.logger.error(
+      `cli: could not write error report to ${outDir}; using ${fallback}`,
+    );
+    return writeErrorReport(report, fallback, { clock: deps.clock });
+  }
 }
 
 function dryRunReport(
@@ -118,6 +173,13 @@ function reviewReport(
   }
   logger.info(`proposed replacement tail (${tail.mode}):`);
   logger.info(tail.syntheticUserMessage);
+  if (tail.claims.length > 0) {
+    logger.info("evidence-linked claims (edit or remove during review):");
+    for (const claim of tail.claims) {
+      const sources = claim.evidence.map((evidence) => evidence.recordIndex).join(",");
+      logger.info(`  [${claim.id}] ${claim.text} (records: ${sources || "user-owned"})`);
+    }
+  }
 }
 
 /**
@@ -147,6 +209,8 @@ export async function runPipeline(
     input: options.input,
     deps: discoveryDeps,
   });
+
+  try {
 
   const snapshotText = await readFile(source.snapshotPath, "utf8");
   const transcript = parseJsonl(snapshotText, { logger });
@@ -208,17 +272,17 @@ export async function runPipeline(
           samples: options.samples,
         });
 
-  const decision = detectBoundary(proposal, transcript, options, { logger });
+  let decision = detectBoundary(proposal, transcript, options, { logger });
 
   // Clean-session POST-gate (deterministic). The detected cut removes only a
   // trivial trailing slice — the
   // analyzer effectively said "clean". Short-circuit BEFORE disk-reconciliation and
   // tail generation, so closed mode can never fabricate a "successful route" tail
   // for a clean session. Writes nothing; exit 0.
-  if (!bypass && decision.removal_fraction < CLEAN_REMOVAL_FLOOR) {
+  if (!bypass && decision.consequence_fraction < CLEAN_REMOVAL_FLOOR) {
     // floor, not round: the gate fires strictly `< CLEAN_REMOVAL_FLOOR`, so a
     // rounded percent could print a value that contradicts the printed threshold.
-    const pct = Math.floor(decision.removal_fraction * 100);
+    const pct = Math.floor(decision.consequence_fraction * 100);
     const dissent = decision.alternatives.filter((a) =>
       a.boundary_id.startsWith("disagreement-onset-"),
     ).length;
@@ -227,19 +291,19 @@ export async function runPipeline(
         ? ` ${dissent} sample(s) disagreed and proposed an earlier onset; pass --force or --turn to wash anyway.`
         : "";
     logger.info(
-      `cli: nothing to wash: session doesn't appear contaminated (the detected boundary would remove only ${pct}% of records). ${OVERRIDE_HINT}${dissentNote}`,
+      `cli: nothing to wash: session doesn't appear contaminated (the detected boundary would remove only ${pct}% of conversational impact). ${OVERRIDE_HINT}${dissentNote}`,
     );
     return EXIT_OK;
   }
 
   const reconciliation = reconcile(repoState, proposal.relevantFiles);
 
-  const tail = generateTail(
+  let tail = generateTail(
     decision,
     proposal,
     reconciliation,
     options.mode,
-    { logger, tokenCap: options.tokenCap },
+    { logger, tokenCap: options.tokenCap, transcript, hints: options.hints },
   );
 
   // HIGH-RISK timing: schema drift check fires AFTER tail generation and BEFORE any
@@ -247,85 +311,246 @@ export async function runPipeline(
   // nothing is written.
   modifiedRegionSchemaCheck(transcript, decision.remove_from.message_index);
 
+  const recognition = recognizeClaudeSession(transcript);
+  if (!recognition.recognized) {
+    throw new WashAbort(
+      "no-clone-possible",
+      `Claude session adapter did not recognize this source: ${recognition.reasons.join("; ")}`,
+    );
+  }
+
   if (options.dryRun) {
     dryRunReport(decision, tail, logger);
     return EXIT_OK;
   }
 
-  const reviewNeeded =
-    options.review ||
-    decision.confidence === "low" ||
-    decision.force_review;
+  // Until a held-out calibration corpus supports safe automation, every wash is
+  // reviewed. Confidence controls presentation and diagnostics, never publication.
+  const reviewNeeded = true;
   if (reviewNeeded) {
     reviewReport(decision, tail, logger);
-    const confirmed = await deps.confirmReview();
-    if (!confirmed) {
+    const reviewed = deps.reviewWash
+      ? await deps.reviewWash(decision, tail)
+      : { approved: await deps.confirmReview() };
+    if (!reviewed.approved) {
       logger.warn("cli: review declined; nothing written");
       return EXIT_ABORT;
     }
-  }
-
-  const preserveThroughIndex = decision.preserve_through.message_index;
-  const newSessionId = deps.uuid.next();
-  const writer = selectCloneWriter(options);
-  const cloneResult = await writer.write(
-    { transcript, preserveThroughIndex, tail, source, newSessionId },
-    { uuid: deps.uuid, clock: deps.clock, logger, cwd: deps.cwd },
-  );
-
-  const outDir = resolveOutputDir(deps.cwd, options.outputDir);
-  const manifest = buildManifest({
-    mode: options.mode,
-    source: {
-      kind: source.kind,
-      originalPath: source.originalPath,
-      sessionId: transcript.records.find((r) => r.sessionId !== null)?.sessionId ?? null,
-    },
-    clone: { clonePath: cloneResult.clonePath, newSessionId: cloneResult.newSessionId },
-    decision,
-    tail,
-    proposal,
-    repo: repoState,
-    reconciliation,
-    fingerprint: transcript.schemaFingerprint,
-  });
-  const manifestPaths = await writeManifest(manifest, outDir, {
-    clock: deps.clock,
-    logger,
-  });
-
-  // removedIndices: everything after the boundary through the end (incl. any /wash
-  // invocation records that were excluded from the clone).
-  const removedIndices: number[] = [];
-  for (let i = preserveThroughIndex + 1; i < transcript.records.length; i++) {
-    removedIndices.push(i);
-  }
-
-  const report = await validateClone({
-    clonePath: cloneResult.clonePath,
-    originalPath: source.originalPath,
-    originalHashBefore,
-    preserveThroughIndex,
-    removedIndices,
-    tail,
-    manifestPath: manifestPaths.jsonPath,
-  });
-
-  if (!report.ok) {
-    const errorPath = await writeErrorReport(report, outDir, { clock: deps.clock });
-    logger.error(
-      `cli: validation failed; clone not exposed. See ${errorPath}`,
-    );
-    for (const check of report.checks.filter((c) => !c.ok)) {
-      logger.error(`  FAIL ${check.id}: ${check.detail}`);
+    if (reviewed.boundaryId && reviewed.boundaryId !== "default") {
+      decision = selectReviewedBoundary(decision, reviewed.boundaryId, transcript);
     }
+    if (reviewed.claimEdits && reviewed.claimEdits.length > 0) {
+      tail = applyTailReview(tail, reviewed.claimEdits, options.tokenCap);
+    }
+  }
+
+  const sourceSnapshotSha256 = await hashFile(source.snapshotPath);
+  const plan = buildWashPlan({
+    sourcePath: source.originalPath,
+    sourceSessionId:
+      transcript.records.find((record) => record.sessionId !== null)?.sessionId ?? null,
+    sourceByteHash: sourceSnapshotSha256,
+    boundary: decision,
+    replacement: tail,
+    sampling: proposal.sampling ?? null,
+  });
+
+  const preserveThroughIndex = plan.boundary.preserve_through.message_index;
+  const newSessionId = deps.uuid.next();
+  const writer = deps.cloneWriter ?? selectCloneWriter(options);
+  const writerDeps = { uuid: deps.uuid, clock: deps.clock, logger, cwd: deps.cwd };
+  const outDir = resolveOutputDir(deps.cwd, options.outputDir);
+
+  // Establish repository hygiene before creating any backup, manifest, error
+  // report, or final clone. A failure here cannot leave a resumable artifact.
+  try {
+    await ensureGitignore(deps.cwd, logger, outDir);
+  } catch (error) {
+    logger.error(
+      `cli: cannot establish artifact ignore hygiene: ${error instanceof Error ? error.message : String(error)}`,
+    );
     return EXIT_VALIDATION_FAILED;
   }
 
-  await ensureGitignore(deps.cwd, logger);
+  const stagedClone = await writer.stage(
+    {
+      transcript,
+      preserveThroughIndex,
+      tail: plan.replacement,
+      source,
+      newSessionId,
+    },
+    writerDeps,
+  );
+  let stagedManifest: Awaited<ReturnType<typeof stageManifest>> | undefined;
+  let canaryStaged: typeof stagedClone | undefined;
+  let canaryResult: CloneResult | undefined;
+  let cloneResult: CloneResult | undefined;
+
+  const cleanupArtifacts = async (): Promise<void> => {
+    const actions: Array<() => Promise<void>> = [];
+    if (canaryResult) actions.push(() => writer.retract(canaryResult!, writerDeps));
+    if (cloneResult) actions.push(() => writer.retract(cloneResult!, writerDeps));
+    if (canaryStaged) actions.push(() => writer.discard(canaryStaged!, writerDeps));
+    actions.push(() => writer.discard(stagedClone, writerDeps));
+    if (stagedManifest) actions.push(() => discardManifest(stagedManifest!));
+    for (const action of actions) {
+      try {
+        await action();
+      } catch (cleanupError) {
+        logger.error(
+          `cli: artifact cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`,
+        );
+      }
+    }
+  };
+
+  try {
+    const cloneSha256 = await hashFile(stagedClone.candidatePath);
+    const manifest = buildManifest({
+      mode: options.mode,
+      source: {
+        kind: source.kind,
+        originalPath: source.originalPath,
+        sessionId: transcript.records.find((r) => r.sessionId !== null)?.sessionId ?? null,
+      },
+      clone: { clonePath: stagedClone.clonePath, newSessionId: stagedClone.newSessionId },
+      decision: plan.boundary,
+      tail: plan.replacement,
+      proposal,
+      repo: repoState,
+      reconciliation,
+      fingerprint: transcript.schemaFingerprint,
+      integrity: { sourceSnapshotSha256, cloneSha256 },
+    });
+    stagedManifest = await stageManifest(manifest, outDir, {
+      clock: deps.clock,
+      logger,
+    });
+
+    // removedIndices: everything after the boundary through the end (incl. any
+    // /wash invocation records that were excluded from the clone).
+    const removedIndices: number[] = [];
+    for (let i = preserveThroughIndex + 1; i < transcript.records.length; i++) {
+      removedIndices.push(i);
+    }
+
+    const report = await validateClone({
+      clonePath: stagedClone.candidatePath,
+      originalPath: source.originalPath,
+      originalHashBefore,
+      sourceSnapshotPath: source.snapshotPath,
+      preserveThroughIndex,
+      removedIndices,
+      tail: plan.replacement,
+      manifestPath: stagedManifest.stagedJsonPath,
+      expectedSessionId: stagedClone.newSessionId,
+      expectedLeafUuid: stagedClone.expectedLeafUuid,
+    });
+
+    if (!report.ok) {
+      await cleanupArtifacts();
+      const errorPath = await writeFailureReport(report, outDir, deps);
+      logger.error(`cli: validation failed; clone not exposed. See ${errorPath}`);
+      for (const check of report.checks.filter((c) => !c.ok)) {
+        logger.error(`  FAIL ${check.id}: ${check.detail}`);
+      }
+      return EXIT_VALIDATION_FAILED;
+    }
+
+    if (options.resumeSmokeTest) {
+      const smoke = deps.runResumeSmokeTest ?? (
+        (sessionId: string, cwd: string, expectedPriorUserMessage: string) =>
+          resumeSmokeTest(sessionId, expectedPriorUserMessage, { cwd })
+      );
+      // Claude can only load a UUID-named file from the real session directory.
+      // Exercise a disposable clone with a distinct identity, retract it, and
+      // keep the reviewed target filename absent until the canary has passed.
+      const canarySessionId = deps.uuid.next();
+      canaryStaged = await writer.stage(
+        {
+          transcript,
+          preserveThroughIndex,
+          tail: plan.replacement,
+          source,
+          newSessionId: canarySessionId,
+        },
+        writerDeps,
+      );
+      canaryResult = await writer.publish(canaryStaged, writerDeps);
+      const passed = await smoke(
+        canaryResult.newSessionId,
+        deps.cwd,
+        plan.replacement.syntheticUserMessage,
+      );
+      await writer.retract(canaryResult, writerDeps);
+      await writer.discard(canaryStaged, writerDeps);
+      canaryResult = undefined;
+      canaryStaged = undefined;
+      if (!passed) {
+        await cleanupArtifacts();
+        const smokeReport = {
+          ok: false,
+          checks: [
+            {
+              id: "resume-smoke" as const,
+              ok: false,
+              detail: "Claude Code could not resume the published canary clone",
+            },
+          ],
+        };
+        const errorPath = await writeFailureReport(smokeReport, outDir, deps);
+        logger.error(`cli: resume smoke test failed; clone retracted. See ${errorPath}`);
+        return EXIT_VALIDATION_FAILED;
+      }
+    }
+
+    // Minimize the validation-to-publication race: re-check the live source as
+    // the final operation before the reviewed target filename is created. An
+    // append-only extension is accepted only when the immutable snapshot is
+    // still an exact byte prefix.
+    const sourceRecheck = await checkOriginalUnmodified(
+      source.originalPath,
+      originalHashBefore,
+      await readFile(source.snapshotPath),
+    );
+    if (!sourceRecheck.ok) {
+      await cleanupArtifacts();
+      const sourceReport: ValidationReport = {
+        ok: false,
+        checks: [{
+          id: "original-unmodified",
+          ok: false,
+          detail: sourceRecheck.detail,
+        }],
+      };
+      const errorPath = await writeFailureReport(sourceReport, outDir, deps);
+      logger.error(`cli: source changed before publication; candidate discarded. See ${errorPath}`);
+      return EXIT_VALIDATION_FAILED;
+    }
+
+    cloneResult = await writer.publish(stagedClone, writerDeps);
+    await publishManifest(stagedManifest, { logger });
+  } catch (error) {
+    await cleanupArtifacts();
+    const publicationReport = {
+      ok: false,
+      checks: [{
+        id: "publication" as const,
+        ok: false,
+        detail: error instanceof Error ? error.message : String(error),
+      }],
+    };
+    const errorPath = await writeFailureReport(publicationReport, outDir, deps);
+    logger.error(`cli: transactional publication failed; artifacts retracted. See ${errorPath}`);
+    return EXIT_VALIDATION_FAILED;
+  }
 
   logger.info(`cli: whitewashed session ${cloneResult.newSessionId} ready`);
   // The resume command is the sole clean stdout line.
   emit(`claude --resume ${cloneResult.newSessionId}`);
   return EXIT_OK;
+  } finally {
+    await disposeSource(source);
+  }
 }

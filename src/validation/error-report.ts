@@ -35,7 +35,10 @@ export async function writeErrorReport(
     "",
   ];
 
-  await mkdir(outDir, { recursive: true });
-  await writeFile(path, lines.join("\n"), "utf8");
+  await mkdir(outDir, { recursive: true, mode: 0o700 });
+  await writeFile(path, lines.join("\n"), {
+    encoding: "utf8",
+    mode: 0o600,
+  });
   return path;
 }

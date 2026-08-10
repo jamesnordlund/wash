@@ -36,6 +36,16 @@ export function manifestContext(
       snap_adjustment: null,
       compaction_flag: null,
       removal_fraction: 0.5,
+      consequence_fraction: 0.5,
+      impact: {
+        records_removed: 5,
+        logical_turns_removed: 2,
+        user_turns_removed: 1,
+        estimated_tokens_removed: 100,
+        logical_turn_fraction: 0.5,
+        user_turn_fraction: 0.5,
+        estimated_token_fraction: 0.5,
+      },
     },
     tail: {
       syntheticUserMessage: "I have already ruled out the state-machine rewrite.",
@@ -44,6 +54,13 @@ export function manifestContext(
       recordsWritten: 2,
       tokenEstimate: 42,
       mode: "open",
+      claims: [{
+        id: "failed-path-example",
+        kind: "failed-path",
+        text: "state-machine rewrite",
+        origin: "transcript",
+        evidence: [{ recordIndex: 6, sourceRecordSha256: "a".repeat(64) }],
+      }],
     },
     proposal: {
       verifiedFacts: [
@@ -79,7 +96,7 @@ export function manifestContext(
         "The working tree currently contains partial changes from the ruled-out approach in src/parser.ts. Revert or reconcile them before proceeding.",
       offeredStash: true,
     },
-    fingerprint: { cli_version: "1.2.3", observed_record_types: ["user", "assistant"] },
+    fingerprint: { cli_version: "2.1.220", observed_record_types: ["user", "assistant"] },
   };
   return { ...base, ...overrides };
 }

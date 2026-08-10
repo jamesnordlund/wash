@@ -41,6 +41,80 @@ function summaryAt(t: ParsedTranscript, index: number): string {
   return `record ${index} (${rec.type})`;
 }
 
+export function calculateBoundaryImpact(
+  transcript: ParsedTranscript,
+  removeFrom: number,
+): BoundaryDecision["impact"] {
+  const effectiveEnd = transcript.washInvocationIndex ?? transcript.records.length;
+  const effectiveRecords = transcript.records.slice(0, effectiveEnd);
+  const removedRecords = transcript.records.slice(removeFrom, effectiveEnd);
+  const effectiveTurns = transcript.logicalTurns.filter(
+    (turn) => turn.startIndex < effectiveEnd,
+  );
+  const removedLogicalTurns = effectiveTurns.filter(
+    (turn) => turn.endIndex >= removeFrom,
+  ).length;
+  const isExternalUser = (record: ParsedTranscript["records"][number]): boolean =>
+    record.type === "user" && record.isMessage && record.toolResultIds.length === 0;
+  const totalUserTurns = effectiveRecords.filter(isExternalUser).length;
+  const removedUserTurns = removedRecords.filter(isExternalUser).length;
+  const totalEstimatedTokens = Math.ceil(
+    effectiveRecords.reduce((chars, record) => chars + transcriptText(record).length, 0) / 4,
+  );
+  const removedEstimatedTokens = Math.ceil(
+    removedRecords.reduce((chars, record) => chars + transcriptText(record).length, 0) / 4,
+  );
+  const fraction = (removed: number, total: number): number =>
+    total > 0 ? Math.min(1, Math.max(0, removed / total)) : 0;
+  return {
+    records_removed: removedRecords.length,
+    logical_turns_removed: removedLogicalTurns,
+    user_turns_removed: removedUserTurns,
+    estimated_tokens_removed: removedEstimatedTokens,
+    logical_turn_fraction: fraction(removedLogicalTurns, effectiveTurns.length),
+    user_turn_fraction: fraction(removedUserTurns, totalUserTurns),
+    estimated_token_fraction: fraction(removedEstimatedTokens, totalEstimatedTokens),
+  };
+}
+
+export function selectReviewedBoundary(
+  decision: BoundaryDecision,
+  boundaryId: string,
+  transcript: ParsedTranscript,
+): BoundaryDecision {
+  if (boundaryId === "default") return decision;
+  const alternative = decision.alternatives.find(
+    (candidate) => candidate.boundary_id === boundaryId,
+  );
+  if (!alternative) throw new Error(`unknown review boundary: ${boundaryId}`);
+  const preserve = alternative.preserve_through_index;
+  const removeFrom = preserve + 1;
+  const effectiveEnd = transcript.washInvocationIndex ?? transcript.records.length;
+  const impact = calculateBoundaryImpact(transcript, removeFrom);
+  const consequence = Math.max(
+    impact.logical_turn_fraction,
+    impact.user_turn_fraction,
+    impact.estimated_token_fraction,
+  );
+  return {
+    ...decision,
+    strategy: "explicit",
+    selected_boundary_id: boundaryId,
+    force_review: true,
+    confidence_reasons: [
+      ...decision.confidence_reasons,
+      `reviewer selected alternative boundary ${boundaryId}`,
+    ],
+    preserve_through: { message_index: preserve, summary: summaryAt(transcript, preserve) },
+    remove_from: { message_index: removeFrom, summary: summaryAt(transcript, removeFrom) },
+    removal_fraction: transcript.records.length > 0
+      ? Math.max(0, effectiveEnd - removeFrom) / transcript.records.length
+      : 0,
+    consequence_fraction: consequence,
+    impact,
+  };
+}
+
 /**
  * The contamination onset: the first contaminated record. Defaults to the
  * earliest boundary candidate; when there is no signal, the onset is the last
@@ -70,7 +144,13 @@ export function detectBoundary(
   deps: DetectDeps,
 ): BoundaryDecision {
   const points = legalCutPoints(transcript);
-  const onset = contaminationOnset(proposal, transcript);
+  const analyzedOnset = contaminationOnset(proposal, transcript);
+  const hintResolution = resolveHintConstraints(
+    transcript,
+    options.hints,
+    analyzedOnset,
+  );
+  const onset = options.turn === null ? hintResolution.onset : analyzedOnset;
 
   // --turn N is an explicit override; resolve then snap.
   let idealPreserve: number;
@@ -110,6 +190,8 @@ export function detectBoundary(
   // The candidate backing the selected boundary is the one at the contamination
   // onset (the earliest ideal index); null when there is no signal (fallback).
   const chosen = chosenCandidate(proposal, onset);
+  const impact = calculateBoundaryImpact(transcript, removeFrom);
+  const matchedHint = hintResolution.matchedIndices[0] ?? hintRegionIndex(proposal);
   const calibration = calibrateConfidence({
     candidates: proposal.boundaryCandidates,
     chosen,
@@ -117,11 +199,26 @@ export function detectBoundary(
     totalRecords: transcript.records.length,
     washInvocationIndex: transcript.washInvocationIndex,
     hints: options.hints,
-    hintRegionIndex: hintRegionIndex(proposal),
+    hintRegionIndex: matchedHint,
+    hintDistance: matchedHint === null
+      ? null
+      : Math.abs(
+          logicalTurnPosition(transcript, defaultIndex) -
+          logicalTurnPosition(transcript, matchedHint),
+        ),
     aggressiveExplicit: options.strategy === "aggressive",
     agreement: proposal.agreement,
+    removalImpact: {
+      logicalTurnFraction: impact.logical_turn_fraction,
+      userTurnFraction: impact.user_turn_fraction,
+      tokenFraction: impact.estimated_token_fraction,
+    },
   });
   const confidence = calibration.confidence;
+  const confidenceReasons = [
+    ...calibration.reasons,
+    ...hintResolution.reasons,
+  ];
 
   const snapAdjustment =
     snapped.from !== snapped.index && snapped.from >= 0
@@ -144,6 +241,7 @@ export function detectBoundary(
       boundary_id: "conservative",
       description: `Preserve through ${summaryAt(transcript, later)}`,
       tradeoff: "keeps more context; risks retaining some contamination",
+      preserve_through_index: later,
     });
   }
   if (earlier !== null) {
@@ -151,6 +249,7 @@ export function detectBoundary(
       boundary_id: "aggressive",
       description: `Preserve through ${summaryAt(transcript, earlier)}`,
       tradeoff: "removes more; risks discarding useful context",
+      preserve_through_index: earlier,
     });
   }
 
@@ -159,13 +258,16 @@ export function detectBoundary(
   // heuristic path (agreement undefined).
   if (proposal.agreement !== undefined) {
     for (const alt of proposal.boundaryCandidates.slice(1)) {
+      const reviewed = snapPreserve(transcript, alt.idealIndex - 1).index;
+      if (reviewed < 0) continue;
       alternatives.push({
         boundary_id: `disagreement-onset-${alt.idealIndex}`,
         description: `A minority of samples proposed onset near ${summaryAt(transcript, alt.idealIndex)}`,
         tradeoff:
-          alt.support !== undefined
-            ? `${alt.support} of ${proposal.sampleCount ?? "?"} samples agreed on this onset`
+          alt.sampleVotes !== undefined
+            ? `${alt.sampleVotes} of ${proposal.sampleCount ?? "?"} samples agreed on this onset`
             : "samples disagreed on this onset",
+        preserve_through_index: reviewed,
       });
     }
   }
@@ -210,7 +312,7 @@ export function detectBoundary(
     selected_boundary_id: "default",
     confidence,
     force_review: calibration.forceReview,
-    confidence_reasons: calibration.reasons,
+    confidence_reasons: confidenceReasons,
     preserve_through: {
       message_index: defaultIndex,
       summary: summaryAt(transcript, defaultIndex),
@@ -225,7 +327,118 @@ export function detectBoundary(
     snap_adjustment: snapAdjustment,
     compaction_flag: compactionFlag,
     removal_fraction: calibration.removalFraction,
+    consequence_fraction: calibration.consequenceFraction,
+    impact,
   };
+}
+
+interface HintResolution {
+  onset: number;
+  matchedIndices: number[];
+  reasons: string[];
+}
+
+function transcriptText(record: ParsedTranscript["records"][number]): string {
+  const parsed = record.parsed;
+  if (parsed === null || typeof parsed !== "object") return "";
+  const message = (parsed as { message?: unknown }).message;
+  const value = message && typeof message === "object"
+    ? (message as { content?: unknown }).content
+    : (parsed as { content?: unknown }).content;
+  if (typeof value === "string") return value;
+  if (!Array.isArray(value)) return "";
+  return value.map((block) => {
+    if (block === null || typeof block !== "object") return "";
+    const b = block as { text?: unknown; content?: unknown };
+    if (typeof b.text === "string") return b.text;
+    return typeof b.content === "string" ? b.content : "";
+  }).join("\n");
+}
+
+function logicalTurnPosition(
+  transcript: ParsedTranscript,
+  recordIndex: number,
+): number {
+  const containing = transcript.logicalTurns.find(
+    (turn) => recordIndex >= turn.startIndex && recordIndex <= turn.endIndex,
+  );
+  if (containing) return containing.turnNumber;
+  const prior = [...transcript.logicalTurns]
+    .reverse()
+    .find((turn) => turn.endIndex < recordIndex);
+  return prior?.turnNumber ?? 0;
+}
+
+function hintTokens(text: string): Set<string> {
+  return new Set(
+    text.toLowerCase().split(/[^a-z0-9]+/).filter((token) => token.length > 2),
+  );
+}
+
+function semanticMatch(
+  transcript: ParsedTranscript,
+  text: string,
+  preferLast: boolean,
+): number | null {
+  const wanted = hintTokens(text);
+  let best: { index: number; score: number } | null = null;
+  for (const record of transcript.records) {
+    const available = hintTokens(transcriptText(record));
+    let score = 0;
+    for (const token of wanted) if (available.has(token)) score++;
+    if (
+      score > 0 &&
+      (best === null || score > best.score || (score === best.score && preferLast))
+    ) {
+      best = { index: record.index, score };
+    }
+  }
+  return best?.index ?? null;
+}
+
+/** Apply each typed hint as a deterministic boundary constraint after matching. */
+function resolveHintConstraints(
+  transcript: ParsedTranscript,
+  hints: WashOptions["hints"],
+  initialOnset: number,
+): HintResolution {
+  let onset = initialOnset;
+  const matchedIndices: number[] = [];
+  const reasons: string[] = [];
+  const apply = (
+    name: string,
+    text: string | undefined,
+    preferLast: boolean,
+    constrain: (current: number, matched: number) => number,
+  ): void => {
+    if (!text) return;
+    const matched = semanticMatch(transcript, text, preferLast);
+    if (matched === null) {
+      reasons.push(`${name} hint had no deterministic transcript match`);
+      return;
+    }
+    matchedIndices.push(matched);
+    onset = constrain(onset, matched);
+    reasons.push(`${name} hint matched record ${matched} and constrained the boundary`);
+  };
+
+  const constrainedLowerBound = (current: number, matched: number): number =>
+    current >= transcript.records.length ? matched : Math.max(current, matched);
+  apply("--since", hints.since, false, constrainedLowerBound);
+  apply("--before", hints.before, false, (current, matched) => Math.min(current, matched));
+  apply("--after", hints.after, true, (current, matched) =>
+    constrainedLowerBound(current, matched + 1));
+  apply("--keep", hints.keep, true, (current, matched) => Math.max(current, matched + 1));
+  apply("--avoid", hints.avoid, false, (current, matched) => Math.min(current, matched));
+
+  if (hints.free) {
+    const matched = semanticMatch(transcript, hints.free, false);
+    if (matched !== null) {
+      matchedIndices.push(matched);
+      reasons.push(`--hint matched record ${matched} as non-binding context`);
+    }
+  }
+  return { onset, matchedIndices, reasons };
 }
 
 function hasHint(options: WashOptions): boolean {

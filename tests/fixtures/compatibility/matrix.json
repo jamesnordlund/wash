@@ -1,0 +1,13 @@
+{
+  "adapter": "claude-jsonl",
+  "compatibility_policy": "structural-fingerprint",
+  "fixtures": [
+    {
+      "claude_code_version": "2.1.220",
+      "path": "claude-code-2.1.220-basic.jsonl",
+      "source": "sanitized contract fixture modeled on Claude Code 2.1.220",
+      "real_resume_status": "passed-local-2026-08-09",
+      "canary_environment": "macOS, Node.js 22, Claude Code 2.1.220"
+    }
+  ]
+}

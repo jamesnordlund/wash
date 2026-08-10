@@ -7,5 +7,6 @@ exports[`--review output snapshot > matches the review report snapshot 1`] = `
   "1 alternative boundary(ies):",
   "  [conservative] Preserve through record 1 (assistant) — keeps more context; risks retaining some contamination",
   "proposed replacement tail (open):",
+  "  [failed-path-6ad6aa51799c] rewriting the whole module (records: 1)",
 ]
 `;

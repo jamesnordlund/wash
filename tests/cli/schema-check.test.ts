@@ -57,7 +57,7 @@ describe("timing: unknown record in modified region aborts before any write", ()
     await cleanCwd();
   });
 
-  it("companion: an unknown type only in the prefix does NOT abort (copied verbatim)", async () => {
+  it("companion: the adapter abstains when an unknown type would be copied into the prefix", async () => {
     const { originalPath, cleanup: cleanIn } = await stageInput(
       "unknown-type-in-prefix.jsonl",
     );
@@ -74,21 +74,17 @@ describe("timing: unknown record in modified region aborts before any write", ()
         stdout.push(chunk.toString());
         return true;
       });
-    // --force bypasses the clean-session gates: this fixture is a happy prefix with
-    // no heuristic contamination signal, so the PRE-gate would otherwise no-op it;
-    // here we want the injected boundary to exercise prefix schema-tolerance.
+    // --force bypasses the clean-session gates so adapter recognition is reached.
     const code = await run(["--input", originalPath, "--heuristics-only", "--force"], deps);
     outSpy.mockRestore();
 
-    expect(code).toBe(0);
-    expect(stdout.join("").trim()).toBe("claude --resume u-0");
+    expect(code).toBe(3);
+    expect(stdout.join("").trim()).toBe("");
 
-    // The clone contains the unknown-type record copied verbatim.
+    // No candidate is published for an unrecognized source fingerprint.
     const cloneEntries = await readdir(join(originalPath, ".."));
     const clone = cloneEntries.find((e) => e === "u-0.jsonl");
-    expect(clone).toBeTruthy();
-    const cloneText = await readFile(join(originalPath, "..", clone!), "utf8");
-    expect(cloneText).toContain("telemetry-beacon");
+    expect(clone).toBeUndefined();
 
     await cleanIn();
     await cleanCwd();

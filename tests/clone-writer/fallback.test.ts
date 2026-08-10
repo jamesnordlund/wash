@@ -28,7 +28,8 @@ describe("ContinuationFallbackWriter", () => {
     staged = s;
     const transcript = parseJsonl(loadFixture("crlf-utf8.jsonl"), parserDeps);
 
-    const result = await ContinuationFallbackWriter.write(
+    const writerDeps = deps();
+    const candidate = await ContinuationFallbackWriter.stage(
       {
         transcript,
         preserveThroughIndex: 1,
@@ -36,8 +37,9 @@ describe("ContinuationFallbackWriter", () => {
         source: s.source,
         newSessionId: "n-1",
       },
-      deps(),
+      writerDeps,
     );
+    const result = await ContinuationFallbackWriter.publish(candidate, writerDeps);
 
     expect(result.degraded).toBe(true);
     expect(result.backupPath).toBe("");
@@ -55,7 +57,7 @@ describe("ForkSessionAdapter (documented stub)", () => {
     const s = await stageSource("crlf-utf8.jsonl", "sess-cr");
     const transcript = parseJsonl(loadFixture("crlf-utf8.jsonl"), parserDeps);
     await expect(
-      ForkSessionAdapter.write(
+      ForkSessionAdapter.stage(
         {
           transcript,
           preserveThroughIndex: 1,

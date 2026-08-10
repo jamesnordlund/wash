@@ -39,13 +39,18 @@ function lowerMedian(sorted: number[]): number {
 export function clusterOnsets(
   onsets: number[],
   tau = ONSET_CLUSTER_RECORDS,
+  position: (onset: number) => number = (onset) => onset,
 ): OnsetCluster[] {
   if (onsets.length === 0) return [];
-  const sorted = [...onsets].sort((a, b) => a - b);
+  const sorted = [...onsets].sort(
+    (a, b) => position(a) - position(b) || a - b,
+  );
   const clusters: number[][] = [[sorted[0]]];
   for (let i = 1; i < sorted.length; i++) {
     const current = clusters[clusters.length - 1];
-    if (sorted[i] - current[current.length - 1] > tau) {
+    if (
+      position(sorted[i]) - position(current[current.length - 1]) > tau
+    ) {
       clusters.push([sorted[i]]);
     } else {
       current.push(sorted[i]);
@@ -53,7 +58,9 @@ export function clusterOnsets(
   }
   return clusters.map((onsets) => ({
     onsets,
-    representative: lowerMedian(onsets),
+    representative: lowerMedian(
+      [...onsets].sort((a, b) => position(a) - position(b) || a - b),
+    ),
   }));
 }
 

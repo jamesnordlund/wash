@@ -6,11 +6,8 @@ exports[`contract surface > locks the CLI flag set (snapshot) 1`] = `
   "--aggressive",
   "--avoid",
   "--before",
-  "--compress-prefix",
   "--conservative",
   "--consistency",
-  "--distill-all",
-  "--distill-prefix",
   "--dry-run",
   "--force",
   "--help",
@@ -21,11 +18,8 @@ exports[`contract surface > locks the CLI flag set (snapshot) 1`] = `
   "--mode",
   "--no-model",
   "--output-dir",
-  "--preserve-user-turns",
-  "--provider",
   "--resume-smoke-test",
   "--review",
-  "--rewrite-happy-path",
   "--samples",
   "--since",
   "--token-cap",
@@ -34,7 +28,7 @@ exports[`contract surface > locks the CLI flag set (snapshot) 1`] = `
 ]
 `;
 
-exports[`contract surface > locks the manifest v0.1 top-level JSON keys (snapshot) 1`] = `
+exports[`contract surface > locks the manifest v0.3 top-level JSON keys (snapshot) 1`] = `
 [
   "version",
   "created_at",
@@ -43,6 +37,7 @@ exports[`contract surface > locks the manifest v0.1 top-level JSON keys (snapsho
   "whitewashed_session",
   "boundary",
   "replacement_tail",
+  "evidence_backed_claims",
   "verified_facts",
   "failed_paths_to_avoid",
   "corrected_conclusions",
@@ -53,6 +48,9 @@ exports[`contract surface > locks the manifest v0.1 top-level JSON keys (snapsho
   "schema_fingerprint",
   "disk_reconciliation",
   "distillation",
+  "analyzer_sampling",
+  "session_adapter",
+  "artifact_integrity",
 ]
 `;
 

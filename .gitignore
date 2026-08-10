@@ -1,6 +1,17 @@
 # Whitewashed sessions, manifests, and backups written by /wash — may contain secrets
 .claude/washes/
 
+# Local Claude/npm configuration and environment secrets
+.claude/settings.local.json
+.npmrc
+.env
+.env.*
+!.env.example
+
+# Private empirical sessions and evaluation material
+evaluation/private/
+tests/fixtures/private/
+
 # Working specification — kept locally, not committed (not durable over time)
 spec/
 CLAUDE.md
@@ -8,3 +19,10 @@ CLAUDE.md
 # Installed dependencies and compiled output
 node_modules/
 dist/
+coverage/
+*.tsbuildinfo
+
+# Local logs, package artifacts, and OS metadata
+*.log
+*.tgz
+.DS_Store

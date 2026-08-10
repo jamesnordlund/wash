@@ -1,9 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
-import { readdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { run } from "../../src/cli/index.js";
 import { stageInput, tempCwd, baseDeps } from "./helpers.js";
 import type { RunDeps } from "../../src/cli/index.js";
+import { JsonlCloneWriter, type CloneWriter } from "../../src/clone-writer/index.js";
 
 function captureStdout() {
   const lines: string[] = [];
@@ -45,6 +46,10 @@ describe("run pipeline end-to-end (happy path)", () => {
     // A backup was kept and the original was never modified.
     const backups = await readdir(join(washesDir, "backups"));
     expect(backups.length).toBe(1);
+    const backupPath = join(washesDir, "backups", backups[0]);
+    expect((await stat(backupPath)).mode & 0o777).toBe(0o600);
+    expect((await stat(join(washesDir, entries.find((e) => e.endsWith("-wash.json"))!))).mode & 0o777).toBe(0o600);
+    expect((await stat(join(originalPath, "..", "u-0.jsonl"))).mode & 0o777).toBe(0o600);
     expect(await readFile(originalPath, "utf8")).toContain("sess-uc");
 
     await cleanIn();
@@ -80,6 +85,201 @@ describe("run pipeline end-to-end (happy path)", () => {
     expect(cloneText.toLowerCase()).not.toContain("previous assistant");
     expect(cloneText.toLowerCase()).not.toContain("failed trajectory");
 
+    await cleanIn();
+    await cleanCwd();
+  });
+
+  it("discards a corrupt staged candidate without ever creating the final session path", async () => {
+    const { originalPath, cleanup: cleanIn } = await stageInput("user-correction.jsonl");
+    const { cwd, cleanup: cleanCwd } = await tempCwd();
+    const corruptingWriter: CloneWriter = {
+      ...JsonlCloneWriter,
+      async stage(req, writerDeps) {
+        const staged = await JsonlCloneWriter.stage(req, writerDeps);
+        await appendFile(staged.candidatePath, "not-json\n");
+        return staged;
+      },
+    };
+    const deps = baseDeps(cwd, {
+      boundaryCandidates: [
+        { idealIndex: 1, confidence: "high", summary: "onset", evidence: ["e"] },
+      ],
+    });
+    deps.cloneWriter = corruptingWriter;
+
+    const { restore } = captureStdout();
+    const code = await run(["--input", originalPath, "--heuristics-only"], deps);
+    restore();
+    expect(code).toBe(2);
+    expect(await readdir(join(originalPath, ".."))).toEqual(["sess.jsonl"]);
+    expect((await readdir(join(cwd, ".claude", "washes"))).some(
+      (entry) => entry.includes("manifest-stage") || entry.endsWith("-wash.json"),
+    )).toBe(false);
+    await expect(stat(join(cwd, ".claude", "washes", "backups")))
+      .rejects.toMatchObject({ code: "ENOENT" });
+
+    await cleanIn();
+    await cleanCwd();
+  });
+
+  it("retracts the clone when the explicit real-resume canary fails", async () => {
+    const { originalPath, cleanup: cleanIn } = await stageInput("user-correction.jsonl");
+    const { cwd, cleanup: cleanCwd } = await tempCwd();
+    const deps = baseDeps(cwd, {
+      boundaryCandidates: [
+        { idealIndex: 1, confidence: "high", summary: "onset", evidence: ["e"] },
+      ],
+    });
+    deps.runResumeSmokeTest = async (sessionId) => {
+      // The reviewed target is never exposed for the canary. A distinct,
+      // disposable session is loader-tested and then retracted.
+      expect(sessionId).not.toBe("u-0");
+      await expect(stat(join(originalPath, "..", "u-0.jsonl")))
+        .rejects.toMatchObject({ code: "ENOENT" });
+      await expect(stat(join(originalPath, "..", `${sessionId}.jsonl`)))
+        .resolves.toBeTruthy();
+      return false;
+    };
+    const { restore } = captureStdout();
+    const code = await run(
+      ["--input", originalPath, "--heuristics-only", "--resume-smoke-test"],
+      deps,
+    );
+    restore();
+    expect(code).toBe(2);
+    expect(await readdir(join(originalPath, ".."))).toEqual(["sess.jsonl"]);
+    await expect(stat(join(cwd, ".claude", "washes", "backups")))
+      .rejects.toMatchObject({ code: "ENOENT" });
+
+    await cleanIn();
+    await cleanCwd();
+  });
+
+  it("cleans the staged clone when manifest staging throws", async () => {
+    const { originalPath, cleanup: cleanIn } = await stageInput("user-correction.jsonl");
+    const { cwd, cleanup: cleanCwd } = await tempCwd();
+    await writeFile(join(cwd, "blocked-output"), "not a directory\n");
+    const deps = baseDeps(cwd, {
+      boundaryCandidates: [
+        { idealIndex: 1, confidence: "high", summary: "onset", evidence: ["e"] },
+      ],
+    });
+    const { restore } = captureStdout();
+    expect(await run([
+      "--input", originalPath,
+      "--heuristics-only",
+      "--output-dir", "blocked-output",
+    ], deps)).toBe(2);
+    restore();
+    expect(await readdir(join(originalPath, ".."))).toEqual(["sess.jsonl"]);
+    expect((await readdir(join(originalPath, ".."))).some(
+      (entry) => entry.startsWith(".wash-stage-"),
+    )).toBe(false);
+    await cleanIn();
+    await cleanCwd();
+  });
+
+  it("establishes gitignore hygiene before staging and fails closed when it cannot", async () => {
+    const { originalPath, cleanup: cleanIn } = await stageInput("user-correction.jsonl");
+    const { cwd, cleanup: cleanCwd } = await tempCwd();
+    await mkdir(join(cwd, ".gitignore"));
+    const deps = baseDeps(cwd, {
+      boundaryCandidates: [
+        { idealIndex: 1, confidence: "high", summary: "onset", evidence: ["e"] },
+      ],
+    });
+    const { restore } = captureStdout();
+    expect(await run(["--input", originalPath, "--heuristics-only"], deps)).toBe(2);
+    restore();
+    expect(await readdir(join(originalPath, ".."))).toEqual(["sess.jsonl"]);
+    await cleanIn();
+    await cleanCwd();
+  });
+
+  it("gitignores a custom in-project manifest output directory", async () => {
+    const { originalPath, cleanup: cleanIn } = await stageInput("user-correction.jsonl");
+    const { cwd, cleanup: cleanCwd } = await tempCwd();
+    const deps = baseDeps(cwd, {
+      boundaryCandidates: [
+        { idealIndex: 1, confidence: "high", summary: "onset", evidence: ["e"] },
+      ],
+    });
+    const { restore } = captureStdout();
+    expect(await run([
+      "--input", originalPath,
+      "--heuristics-only",
+      "--output-dir", "private/reports",
+    ], deps)).toBe(0);
+    restore();
+    const ignore = await readFile(join(cwd, ".gitignore"), "utf8");
+    expect(ignore).toContain(".claude/washes/");
+    expect(ignore).toContain("private/reports/");
+    expect((await readdir(join(cwd, "private", "reports"))).some(
+      (entry) => entry.endsWith("-wash.ready"),
+    )).toBe(true);
+    await cleanIn();
+    await cleanCwd();
+  });
+
+  it("refuses a manifest output directory outside the working tree before staging", async () => {
+    const { dir, originalPath, cleanup: cleanIn } = await stageInput("user-correction.jsonl");
+    const { cwd, cleanup: cleanCwd } = await tempCwd();
+    const deps = baseDeps(cwd, {
+      boundaryCandidates: [
+        { idealIndex: 1, confidence: "high", summary: "onset", evidence: ["e"] },
+      ],
+    });
+    const { restore } = captureStdout();
+    expect(await run([
+      "--input", originalPath,
+      "--heuristics-only",
+      "--output-dir", dir,
+    ], deps)).toBe(2);
+    restore();
+    expect(await readdir(join(originalPath, ".."))).toEqual(["sess.jsonl"]);
+    await expect(stat(join(cwd, ".gitignore"))).rejects.toMatchObject({ code: "ENOENT" });
+    await cleanIn();
+    await cleanCwd();
+  });
+
+  it("refuses an in-project output symlink that escapes the working tree", async () => {
+    const { dir, originalPath, cleanup: cleanIn } = await stageInput("user-correction.jsonl");
+    const { cwd, cleanup: cleanCwd } = await tempCwd();
+    await symlink(dir, join(cwd, "escaped-reports"));
+    const deps = baseDeps(cwd, {
+      boundaryCandidates: [
+        { idealIndex: 1, confidence: "high", summary: "onset", evidence: ["e"] },
+      ],
+    });
+    const { restore } = captureStdout();
+    expect(await run([
+      "--input", originalPath,
+      "--heuristics-only",
+      "--output-dir", "escaped-reports/washes",
+    ], deps)).toBe(2);
+    restore();
+    expect(await readdir(join(originalPath, ".."))).toEqual(["sess.jsonl"]);
+    await cleanIn();
+    await cleanCwd();
+  });
+
+  it("refuses to replace an existing final session and cleans its staging directory", async () => {
+    const { originalPath, cleanup: cleanIn } = await stageInput("user-correction.jsonl");
+    const { cwd, cleanup: cleanCwd } = await tempCwd();
+    const collision = join(originalPath, "..", "u-0.jsonl");
+    await writeFile(collision, "user-owned\n");
+    const deps = baseDeps(cwd, {
+      boundaryCandidates: [
+        { idealIndex: 1, confidence: "high", summary: "onset", evidence: ["e"] },
+      ],
+    });
+    const { restore } = captureStdout();
+    expect(await run(["--input", originalPath, "--heuristics-only"], deps)).toBe(2);
+    restore();
+    expect(await readFile(collision, "utf8")).toBe("user-owned\n");
+    expect((await readdir(join(originalPath, ".."))).some(
+      (entry) => entry.startsWith(".wash-stage-"),
+    )).toBe(false);
     await cleanIn();
     await cleanCwd();
   });

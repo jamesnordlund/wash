@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { readFile, mkdtemp, rm, readdir } from "node:fs/promises";
+import { readFile, mkdtemp, rm, readdir, stat } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,14 @@ const parserDeps = { logger: silentLogger };
 
 function deps(cwd: string) {
   return { uuid: seqUuidGen(), clock: fixedClock(), logger: silentLogger, cwd };
+}
+
+async function writeClone(
+  req: Parameters<typeof JsonlCloneWriter.stage>[0],
+  writerDeps: Parameters<typeof JsonlCloneWriter.stage>[1],
+) {
+  const staged = await JsonlCloneWriter.stage(req, writerDeps);
+  return JsonlCloneWriter.publish(staged, writerDeps);
 }
 
 async function readClone(clonePath: string) {
@@ -30,11 +38,24 @@ describe("JsonlCloneWriter (Tests 9, 10, 11, 25 + HIGHEST-RISK)", () => {
     await rm(cwd, { recursive: true, force: true });
   });
 
+  it("keeps the final session path absent until atomic publication", async () => {
+    const { source, sourceBytes } = await stageSource("crlf-utf8.jsonl", "sess-cr");
+    const transcript = parseJsonl(sourceBytes.toString("utf8"), parserDeps);
+    const writerDeps = deps(cwd);
+    const staged = await JsonlCloneWriter.stage(
+      { transcript, preserveThroughIndex: 1, tail: tail(), source, newSessionId: NEW_SESSION_ID },
+      writerDeps,
+    );
+    await expect(stat(staged.candidatePath)).resolves.toBeTruthy();
+    await expect(stat(staged.clonePath)).rejects.toMatchObject({ code: "ENOENT" });
+    await JsonlCloneWriter.discard(staged, writerDeps);
+  });
+
   it("prefix records byte-identical to source except rewritten sessionId (CRLF/UTF-8)", async () => {
     const { source, sourceBytes } = await stageSource("crlf-utf8.jsonl", "sess-cr");
     const transcript = parseJsonl(sourceBytes.toString("utf8"), parserDeps);
 
-    const result = await JsonlCloneWriter.write(
+    const result = await writeClone(
       { transcript, preserveThroughIndex: 1, tail: tail(), source, newSessionId: NEW_SESSION_ID },
       deps(cwd),
     );
@@ -52,7 +73,7 @@ describe("JsonlCloneWriter (Tests 9, 10, 11, 25 + HIGHEST-RISK)", () => {
     const { source, sourceBytes } = await stageSource("resolved-with-evidence.jsonl", "sess-re");
     const transcript = parseJsonl(sourceBytes.toString("utf8"), parserDeps);
 
-    const result = await JsonlCloneWriter.write(
+    const result = await writeClone(
       { transcript, preserveThroughIndex: 0, tail: tail(), source, newSessionId: NEW_SESSION_ID },
       deps(cwd),
     );
@@ -64,11 +85,11 @@ describe("JsonlCloneWriter (Tests 9, 10, 11, 25 + HIGHEST-RISK)", () => {
     expect(text).toContain("re-0");
   });
 
-  it("adds 1-2 synthetic message records with fresh sequential UUIDs", async () => {
+  it("adds exactly one native-shaped corrective user record", async () => {
     const { source, sourceBytes } = await stageSource("crlf-utf8.jsonl", "sess-cr");
     const transcript = parseJsonl(sourceBytes.toString("utf8"), parserDeps);
 
-    const result = await JsonlCloneWriter.write(
+    const result = await writeClone(
       { transcript, preserveThroughIndex: 1, tail: tail(), source, newSessionId: NEW_SESSION_ID },
       deps(cwd),
     );
@@ -77,16 +98,18 @@ describe("JsonlCloneWriter (Tests 9, 10, 11, 25 + HIGHEST-RISK)", () => {
     const syntheticMessages = parsed.records.filter(
       (r) => r.isMessage && r.uuid !== null && r.uuid.startsWith("u-"),
     );
-    expect(syntheticMessages.length).toBeGreaterThanOrEqual(1);
-    expect(syntheticMessages.length).toBeLessThanOrEqual(2);
-    expect(syntheticMessages.map((r) => r.uuid)).toEqual(["u-0", "u-1"]);
+    expect(syntheticMessages.map((r) => r.uuid)).toEqual(["u-0"]);
+    const raw = syntheticMessages[0].raw;
+    expect(raw).toContain('"version":"2.1.220"');
+    expect(raw).not.toContain('"version":"wash"');
+    expect(raw).not.toContain("wash-synthetic");
   });
 
   it("HIGHEST-RISK (a): EVERY record in the clone has sessionId === newSessionId", async () => {
     const { source, sourceBytes } = await stageSource("resolved-with-evidence.jsonl", "sess-re");
     const transcript = parseJsonl(sourceBytes.toString("utf8"), parserDeps);
 
-    const result = await JsonlCloneWriter.write(
+    const result = await writeClone(
       { transcript, preserveThroughIndex: 3, tail: tail(), source, newSessionId: NEW_SESSION_ID },
       deps(cwd),
     );
@@ -98,32 +121,26 @@ describe("JsonlCloneWriter (Tests 9, 10, 11, 25 + HIGHEST-RISK)", () => {
     }
   });
 
-  it("HIGHEST-RISK (b): last-prompt.leafUuid points at the final synthetic uuid", async () => {
+  it("HIGHEST-RISK (b): does not invent a last-prompt record", async () => {
     const { source, sourceBytes } = await stageSource("crlf-utf8.jsonl", "sess-cr");
     const transcript = parseJsonl(sourceBytes.toString("utf8"), parserDeps);
 
-    const result = await JsonlCloneWriter.write(
+    const result = await writeClone(
       { transcript, preserveThroughIndex: 1, tail: tail(), source, newSessionId: NEW_SESSION_ID },
       deps(cwd),
     );
 
     const { parsed } = await readClone(result.clonePath);
     const lastPrompt = parsed.records.find((r) => r.type === "last-prompt");
-    expect(lastPrompt).toBeTruthy();
-    const leafUuid = (lastPrompt!.parsed as { leafUuid: string }).leafUuid;
-    // Final synthetic uuid is the assistant record (u-1), not a removed record.
-    expect(leafUuid).toBe("u-1");
-    const messageUuids = new Set(
-      parsed.records.filter((r) => r.isMessage).map((r) => r.uuid),
-    );
-    expect(messageUuids.has(leafUuid)).toBe(true);
+    expect(lastPrompt).toBeUndefined();
+    expect(result.expectedLeafUuid).toBe("u-0");
   });
 
   it("HIGHEST-RISK (c): first synthetic parentUuid == last preserved record's uuid", async () => {
     const { source, sourceBytes } = await stageSource("crlf-utf8.jsonl", "sess-cr");
     const transcript = parseJsonl(sourceBytes.toString("utf8"), parserDeps);
 
-    const result = await JsonlCloneWriter.write(
+    const result = await writeClone(
       { transcript, preserveThroughIndex: 1, tail: tail(), source, newSessionId: NEW_SESSION_ID },
       deps(cwd),
     );
@@ -137,7 +154,7 @@ describe("JsonlCloneWriter (Tests 9, 10, 11, 25 + HIGHEST-RISK)", () => {
     const { source, sourceBytes } = await stageSource("crlf-utf8.jsonl", "sess-cr");
     const transcript = parseJsonl(sourceBytes.toString("utf8"), parserDeps);
 
-    const result = await JsonlCloneWriter.write(
+    const result = await writeClone(
       { transcript, preserveThroughIndex: 1, tail: tail(), source, newSessionId: NEW_SESSION_ID },
       deps(cwd),
     );
@@ -154,7 +171,7 @@ describe("JsonlCloneWriter (Tests 9, 10, 11, 25 + HIGHEST-RISK)", () => {
     const transcript = parseJsonl(sourceBytes.toString("utf8"), parserDeps);
 
     // Preserve the full tool pair (indices 1-2) so a tool_result remains in the clone.
-    const result = await JsonlCloneWriter.write(
+    const result = await writeClone(
       { transcript, preserveThroughIndex: 3, tail: tail(), source, newSessionId: NEW_SESSION_ID },
       deps(cwd),
     );
@@ -168,11 +185,11 @@ describe("JsonlCloneWriter (Tests 9, 10, 11, 25 + HIGHEST-RISK)", () => {
     }
   });
 
-  it("LAST line is the wash-provenance marker with washClone + ids", async () => {
+  it("LAST line is the corrective user turn, with provenance kept out of vendor JSONL", async () => {
     const { source, sourceBytes } = await stageSource("crlf-utf8.jsonl", "sess-cr");
     const transcript = parseJsonl(sourceBytes.toString("utf8"), parserDeps);
 
-    const result = await JsonlCloneWriter.write(
+    const result = await writeClone(
       { transcript, preserveThroughIndex: 1, tail: tail(), source, newSessionId: NEW_SESSION_ID },
       deps(cwd),
     );
@@ -180,44 +197,33 @@ describe("JsonlCloneWriter (Tests 9, 10, 11, 25 + HIGHEST-RISK)", () => {
     const { text } = await readClone(result.clonePath);
     const lines = text.split("\n").filter((l) => l !== "");
     const last = JSON.parse(lines[lines.length - 1]) as Record<string, unknown>;
-    expect(last.type).toBe("wash-provenance");
-    expect(last.washClone).toBe(true);
-    expect(last.sourceSessionId).toBe("sess-cr");
+    expect(last.type).toBe("user");
+    expect(last.uuid).toBe("u-0");
     expect(last.sessionId).toBe(NEW_SESSION_ID);
-    expect(last.schemaFingerprint).toEqual(transcript.schemaFingerprint);
-    // Exactly one provenance line per clone.
-    const provCount = lines.filter((l) => l.includes('"type":"wash-provenance"')).length;
-    expect(provCount).toBe(1);
-    // It is not a conversation message: no parentUuid / no message chain link.
-    expect(last.parentUuid).toBeUndefined();
-    expect(last.message).toBeUndefined();
+    expect(text).not.toContain("wash-provenance");
+    expect(text).not.toContain("washClone");
   });
 
-  it("provenance marker does NOT become the resume leaf (leafUuid safe)", async () => {
+  it("the corrective user message is the intended resume leaf", async () => {
     const { source, sourceBytes } = await stageSource("crlf-utf8.jsonl", "sess-cr");
     const transcript = parseJsonl(sourceBytes.toString("utf8"), parserDeps);
 
-    const result = await JsonlCloneWriter.write(
+    const result = await writeClone(
       { transcript, preserveThroughIndex: 1, tail: tail(), source, newSessionId: NEW_SESSION_ID },
       deps(cwd),
     );
 
     const { parsed } = await readClone(result.clonePath);
-    const lastPrompt = parsed.records.find((r) => r.type === "last-prompt")!;
-    const leafUuid = (lastPrompt.parsed as { leafUuid: string }).leafUuid;
-    // leafUuid still points at the final synthetic ASSISTANT message, not the marker.
-    expect(leafUuid).toBe("u-1");
-    const messageUuids = new Set(
-      parsed.records.filter((r) => r.isMessage).map((r) => r.uuid),
-    );
-    expect(messageUuids.has(leafUuid)).toBe(true);
+    const leaf = parsed.records.find((r) => r.uuid === result.expectedLeafUuid)!;
+    expect(leaf.type).toBe("user");
+    expect(parsed.records.some((r) => r.parentUuid === leaf.uuid)).toBe(false);
   });
 
-  it("appending the marker leaves prefix bytes untouched", async () => {
+  it("appending the corrective user record leaves prefix bytes untouched", async () => {
     const { source, sourceBytes } = await stageSource("crlf-utf8.jsonl", "sess-cr");
     const transcript = parseJsonl(sourceBytes.toString("utf8"), parserDeps);
 
-    const result = await JsonlCloneWriter.write(
+    const result = await writeClone(
       { transcript, preserveThroughIndex: 1, tail: tail(), source, newSessionId: NEW_SESSION_ID },
       deps(cwd),
     );
@@ -231,29 +237,27 @@ describe("JsonlCloneWriter (Tests 9, 10, 11, 25 + HIGHEST-RISK)", () => {
     }
   });
 
-  it("re-parsing a clone classifies the marker as a KNOWN type (not unknown)", async () => {
+  it("re-parsing a clone sees only native known record types", async () => {
     const { source, sourceBytes } = await stageSource("crlf-utf8.jsonl", "sess-cr");
     const transcript = parseJsonl(sourceBytes.toString("utf8"), parserDeps);
 
-    const result = await JsonlCloneWriter.write(
+    const result = await writeClone(
       { transcript, preserveThroughIndex: 1, tail: tail(), source, newSessionId: NEW_SESSION_ID },
       deps(cwd),
     );
 
     const { parsed } = await readClone(result.clonePath);
-    const prov = parsed.records.find(
-      (r) => (r.parsed as { type?: unknown } | null)?.type === "wash-provenance",
-    )!;
-    expect(prov.type).toBe("wash-provenance");
-    expect(prov.type).not.toBe("unknown");
     expect(parsed.records.some((r) => r.type === "unknown")).toBe(false);
+    expect(parsed.records.some(
+      (r) => (r.parsed as { type?: unknown } | null)?.type === "wash-provenance",
+    )).toBe(false);
   });
 
   it("clone filename stem == newSessionId", async () => {
     const { source, sourceBytes } = await stageSource("crlf-utf8.jsonl", "sess-cr");
     const transcript = parseJsonl(sourceBytes.toString("utf8"), parserDeps);
 
-    const result = await JsonlCloneWriter.write(
+    const result = await writeClone(
       { transcript, preserveThroughIndex: 1, tail: tail(), source, newSessionId: NEW_SESSION_ID },
       deps(cwd),
     );
@@ -267,7 +271,7 @@ describe("JsonlCloneWriter (Tests 9, 10, 11, 25 + HIGHEST-RISK)", () => {
     const transcript = parseJsonl(sourceBytes.toString("utf8"), parserDeps);
     const before = await readFile(source.originalPath!);
 
-    await JsonlCloneWriter.write(
+    await writeClone(
       { transcript, preserveThroughIndex: 1, tail: tail(), source, newSessionId: NEW_SESSION_ID },
       deps(cwd),
     );

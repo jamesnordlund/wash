@@ -1,8 +1,8 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`buildManifest — v0.1 shape > matches the manifest JSON snapshot with a fixed clock created_at 1`] = `
+exports[`buildManifest — v0.3 shape > matches the manifest JSON snapshot with a fixed clock created_at 1`] = `
 "{
-  "version": "0.1",
+  "version": "0.3",
   "created_at": "2026-07-07T21:14:33.000Z",
   "mode": "auto",
   "source_session": {
@@ -17,6 +17,7 @@ exports[`buildManifest — v0.1 shape > matches the manifest JSON snapshot with 
   },
   "boundary": {
     "strategy": "auto",
+    "selected_boundary_id": "default",
     "confidence": "high",
     "force_review": false,
     "confidence_reasons": [],
@@ -32,19 +33,46 @@ exports[`buildManifest — v0.1 shape > matches the manifest JSON snapshot with 
       "first user correction at record 5"
     ],
     "risks": [],
-    "alternatives": []
+    "alternatives": [],
+    "impact": {
+      "records_removed": 5,
+      "logical_turns_removed": 2,
+      "user_turns_removed": 1,
+      "estimated_tokens_removed": 100,
+      "logical_turn_fraction": 0.5,
+      "user_turn_fraction": 0.5,
+      "estimated_token_fraction": 0.5
+    }
   },
   "replacement_tail": {
     "synthetic_user_message": "I have already ruled out the state-machine rewrite.",
     "synthetic_assistant_message": "Understood. I will treat the ruled-out paths as constraints.",
     "records_written": 2,
-    "active_context_mentions_prior_agent_failure": false
+    "active_context_mentions_prior_agent_failure": false,
+    "claim_ids": [
+      "failed-path-example"
+    ]
   },
+  "evidence_backed_claims": [
+    {
+      "id": "failed-path-example",
+      "kind": "failed-path",
+      "text": "state-machine rewrite",
+      "origin": "transcript",
+      "evidence": [
+        {
+          "record_index": 6,
+          "source_record_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    }
+  ],
   "verified_facts": [
     {
       "claim": "zero runtime deps is required",
       "evidence": "user statement",
-      "confidence": "medium"
+      "confidence": "medium",
+      "record_index": 2
     }
   ],
   "failed_paths_to_avoid": [
@@ -52,6 +80,7 @@ exports[`buildManifest — v0.1 shape > matches the manifest JSON snapshot with 
       "path": "state-machine rewrite",
       "why_bad": "tests failed",
       "evidence": "tests failed",
+      "record_index": 6,
       "repo_cleanup_needed": "yes"
     }
   ],
@@ -66,7 +95,8 @@ exports[`buildManifest — v0.1 shape > matches the manifest JSON snapshot with 
     {
       "command": "npm test",
       "result": "pass",
-      "notes": ""
+      "notes": "",
+      "record_index": 8
     }
   ],
   "repo_state": {
@@ -80,7 +110,7 @@ exports[`buildManifest — v0.1 shape > matches the manifest JSON snapshot with 
     ]
   },
   "schema_fingerprint": {
-    "cli_version": "1.2.3",
+    "cli_version": "2.1.220",
     "observed_record_types": [
       "user",
       "assistant"
@@ -95,6 +125,18 @@ exports[`buildManifest — v0.1 shape > matches the manifest JSON snapshot with 
     "prefix_distilled": false,
     "tail_replaced": true,
     "happy_path_rewrite": false
+  },
+  "analyzer_sampling": null,
+  "session_adapter": {
+    "name": "claude-jsonl",
+    "compatibility_policy": "structural-fingerprint",
+    "detected_claude_version": "2.1.220",
+    "tested_version": true
+  },
+  "artifact_integrity": {
+    "algorithm": "sha256",
+    "source_snapshot_sha256": null,
+    "clone_sha256": null
   }
 }"
 `;

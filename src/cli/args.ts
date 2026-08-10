@@ -3,17 +3,7 @@ import { UsageError } from "../core/index.js";
 
 export { UsageError };
 
-export const VERSION = "0.1.0";
-
-/** Deferred flags: parsed, collected, surfaced as a "not yet implemented" notice. */
-const DEFERRED_VALUE_FLAGS = new Set(["--provider"]);
-const DEFERRED_BOOL_FLAGS = new Set([
-  "--rewrite-happy-path",
-  "--distill-prefix",
-  "--distill-all",
-  "--compress-prefix",
-  "--preserve-user-turns",
-]);
+export const VERSION = "0.1.1";
 
 function defaults(): WashOptions {
   return {
@@ -24,11 +14,10 @@ function defaults(): WashOptions {
     input: "auto",
     outputDir: ".claude/washes",
     dryRun: false,
-    review: false,
+    review: true,
     forceHeuristics: false,
     tokenCap: 800,
     resumeSmokeTest: false,
-    deferredFlags: [],
     samples: DEFAULT_SAMPLES,
     samplesRequested: DEFAULT_SAMPLES,
     force: false,
@@ -85,8 +74,7 @@ function parseTokenCap(value: string): number {
 
 /**
  * Hand-written flag parser (the grammar is small and closed — no runtime dep). Any
- * unknown flag is a usage error (exit 4). Deferred flags parse into
- * `deferredFlags` without error. A bare positional argument is an
+ * unknown flag is a usage error (exit 4). A bare positional argument is an
  * alias for `--hint`.
  */
 export function parseArgs(argv: string[]): WashOptions {
@@ -164,12 +152,7 @@ export function parseArgs(argv: string[]): WashOptions {
         // Handled by `run` before pipeline dispatch; parsing continues harmlessly.
         break;
       default:
-        if (DEFERRED_VALUE_FLAGS.has(arg)) {
-          requireValue(arg, argv[++i]);
-          opts.deferredFlags.push(arg);
-        } else if (DEFERRED_BOOL_FLAGS.has(arg)) {
-          opts.deferredFlags.push(arg);
-        } else if (arg.startsWith("-")) {
+        if (arg.startsWith("-")) {
           throw new UsageError(`unknown flag: ${arg}`);
         } else {
           positionals.push(arg);
@@ -196,6 +179,10 @@ export const HELP_TEXT = `wash-session [subcommand] [flags]
 
 Prefix-preserving Claude Code session surgery (/wash).
 
+Subcommands:
+  install [--force]             install .claude/commands/wash.md in this project
+  doctor                        check Claude, session location, and adapter compatibility
+
 Mode & boundary:
   --mode <open|closed|auto>     resolved mode (default: auto)
   --turn <N>                    advanced fallback; logical turn -> record boundary
@@ -203,18 +190,18 @@ Mode & boundary:
   --aggressive                  preserve less, remove larger suffix
 
 Hints (semantic, non-exact):
-  --hint "<text>"               (positional "<text>" is an alias for --hint)
+  --hint "<text>"               general context; does not assert contamination
   --since "<text>"
   --before "<text>"
   --after "<text>"
-  --keep "<text>"
+  --keep "<text>"               must preserve; does not assert contamination
   --avoid "<text>"
 
 I/O & flow:
   --input <auto|path>           source selection (default: auto)
-  --output-dir <dir>            manifest output dir (default: .claude/washes)
+  --output-dir <dir>            in-project manifest dir (default: .claude/washes)
   --dry-run                     analyze + show; write nothing
-  --review                      show boundary + alternatives + tail; confirm before writing
+  --review                      retained compatibility flag; review is mandatory
   --force                       wash even if the session looks clean (bypass both clean-session gates)
 
 Analyzer:
@@ -224,19 +211,11 @@ Analyzer:
   --consistency <N>             N=1 disables the ensemble). Alias --consistency.
                                 Heuristic path ignores this flag.
 
-Deferred (parsed, "not yet implemented", non-error, no-op):
-  --rewrite-happy-path
-  --distill-prefix
-  --distill-all
-  --compress-prefix
-  --preserve-user-turns
-  --provider <name>
-
 Meta:
   --help                        show this help and exit 0
   --version                     print version and exit 0
   --token-cap <N>               replacement-tail token cap (default: 800)
-  --resume-smoke-test           gated resume smoke test (default: off)
+  --resume-smoke-test           real tool-free resume loader canary (default: off)
 
 Exit codes:
   0  success / dry-run / help

@@ -9,6 +9,8 @@ export interface AlternativeBoundary {
   boundary_id: string;
   description: string;
   tradeoff: string;
+  /** Legal prefix endpoint used when a reviewer selects this alternative. */
+  preserve_through_index: number;
 }
 
 export interface BoundaryDecision {
@@ -29,6 +31,17 @@ export interface BoundaryDecision {
    * POST clean-session gate. Deterministic.
    */
   removal_fraction: number;
+  /** Consequence metric used by gates: max(logical turns, user turns, tokens). */
+  consequence_fraction: number;
+  impact: {
+    records_removed: number;
+    logical_turns_removed: number;
+    user_turns_removed: number;
+    estimated_tokens_removed: number;
+    logical_turn_fraction: number;
+    user_turn_fraction: number;
+    estimated_token_fraction: number;
+  };
 }
 
 export interface DetectDeps {

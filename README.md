@@ -2,6 +2,14 @@
 
 Prefix-preserving Claude Code session surgery.
 
+> [!WARNING]
+> **Experimental pre-alpha software for author-operated testing.** This project
+> edits copies of Claude Code's private session format, which can change without
+> notice. Review every proposed boundary and replacement constraint, keep the
+> original session, and begin with disposable or low-value sessions. Structural
+> compatibility is checked at runtime; the real resume canary has currently been
+> exercised on Claude Code 2.1.220.
+
 `/wash` automatically finds the likely point where a coding-agent session went
 off-track, clones the session, preserves the valid prefix exactly, replaces the
 contaminated suffix with a synthetic **first-person corrective user message**,
@@ -21,8 +29,9 @@ The original session is never modified.
   verbatim (only the session id is rewritten so the clone is internally
   consistent).
 - **Replaces the tail.** The contaminated suffix is dropped and replaced with a
-  concise first-person corrective user message: verified facts, negative
-  constraints, open questions, and a recommended next action.
+  concise first-person corrective user message. Every generated fact, ruled-out
+  path, and canonical direction carries source record indices and hashes;
+  unsupported analyzer strings are omitted.
 - **Writes an audit manifest.** A JSON + Markdown record of what was removed,
   why, and how it was replaced (for audit only — not injected into the resumed
   context).
@@ -31,11 +40,11 @@ The original session is never modified.
 - **Knows when there's nothing to wash.** If the session shows no contamination
   signal (a cheap heuristic pre-gate) or the detected boundary would remove only
   a trivial trailing slice, `/wash` reports "nothing to wash," writes nothing,
-  and exits `0`. Override with `--force`, `--turn N`, or a hint.
-- **Won't re-wash its own output.** Every clone carries a `wash-provenance`
-  marker, so re-running `/wash` with auto-discovery skips clones it already
-  produced (and only clones — a session that merely discusses or once ran
-  `/wash` stays a valid target).
+  and exits `0`. Override with `--force`, `--turn N`, or an explicit onset/cut
+  hint (`--since`, `--before`, `--after`, or `--avoid`).
+- **Keeps provenance outside Claude's private format.** Manifest lineage is keyed
+  by clone session id, so default auto-discovery skips published clones without
+  inserting a custom record into vendor JSONL.
 
 The best one-line description:
 
@@ -72,12 +81,14 @@ Other scripts:
 ```bash
 npm run typecheck   # tsc --noEmit
 npm test            # vitest run
+npm run pack:check  # inspect the publishable tarball
+npm run smoke:installed # install and execute the packed CLI in a temp project
 ```
 
 ### Use `/wash` across your projects
 
 The steps above make `/wash` available only while you are working **inside this
-repo**. To use it in **any** project:
+repo**. To use it in another project:
 
 1. **Put the CLI on your `PATH`** (from this repo):
 
@@ -87,13 +98,14 @@ repo**. To use it in **any** project:
 
    (`npm unlink -g wash-session` to undo.)
 
-2. **Install the slash command at user scope** so Claude Code offers `/wash`
-   everywhere, not just in this repo:
+2. **Install the slash command in that project**:
 
    ```bash
-   mkdir -p ~/.claude/commands
-   cp .claude/commands/wash.md ~/.claude/commands/wash.md
+   cd /path/to/project
+   wash-session install
    ```
+
+   Existing command files are not overwritten unless you pass `--force`.
 
 3. Now, working in **any** project, run `/wash` (or `wash-session --mode auto`
    directly). `--input auto` resolves that project's current session, and the
@@ -118,7 +130,7 @@ node dist/cli/bin.js --mode auto
 # Analyze and show the plan without writing anything
 node dist/cli/bin.js --dry-run
 
-# Show the boundary + alternatives + proposed tail, and confirm before writing
+# Review is mandatory; this compatibility flag explicitly requests the same UI
 node dist/cli/bin.js --review
 
 # Draw more model samples for a genuinely ambiguous session (finer agreement)
@@ -131,7 +143,10 @@ node dist/cli/bin.js --force
 ### Default behavior
 
 Bare `/wash` (`--mode auto`) automatically detects the likely contamination
-boundary. **You do not need to count turns.**
+boundary. **You do not need to count turns.** Every proposed wash opens a review
+flow before publication. The reviewer can choose any surfaced legal boundary,
+keep/drop/edit each evidence-linked claim, and then approve or abort. Edited
+claims are recorded as reviewer-owned, never as transcript-derived evidence.
 
 ### Nothing to wash
 
@@ -140,13 +155,15 @@ If the session isn't contaminated, `/wash` says so and does nothing:
 - **No contamination signal.** A cheap deterministic heuristic pre-gate runs
   first; if it finds no signal, `/wash` short-circuits **before** any model call
   (the K model samples are skipped), writes nothing, and exits `0`.
-- **Trivial cut.** If the detected boundary would remove **less than 5%** of the
-  session (only a trailing exchange), `/wash` treats the session as clean, writes
-  nothing, and exits `0`.
+- **Trivial cut.** If the detected boundary would remove **less than 5%** of
+  conversational impact—the maximum of logical-turn, user-turn, and estimated
+  token fractions—`/wash` treats the session as clean, writes nothing, and exits
+  `0`. Raw record percentage is retained only as an audit diagnostic.
 
 Both gates are deterministic, so a "clean" verdict never flips run-to-run. To
 wash anyway, assert that contamination exists with `--force`, an explicit
-`--turn N`, or any hint — any of these bypasses both gates.
+`--turn N`, or an explicit onset/cut hint. `--hint` and `--keep` provide context
+but do not themselves assert contamination or bypass clean-session detection.
 
 ### Hints
 
@@ -160,6 +177,11 @@ node dist/cli/bin.js --hint "the API surface discussion went wrong"
 
 Hints are semantic (non-exact) — they bias detection, they do not pin an exact
 record.
+
+`--keep` and `--avoid` also become explicit user-owned constraints in the
+reviewed replacement message. They need no transcript citation because they
+come directly from the current user, and they remain editable or removable
+during mandatory review.
 
 ### Modes
 
@@ -186,21 +208,29 @@ validated against a forbidden-phrase list before the clone is exposed.
 
 The early session often contains valid requirements and context. `/wash`
 preserves the prefix **exactly** by default and only replaces the contaminated
-suffix — it does not distill or rewrite the good part unless you ask.
+suffix; required clone identity and preserved-leaf references are reconciled.
 
 ### Why the original session is never overwritten
 
-The original session is evidence. `/wash` always creates a new whitewashed
-clone and validates it (byte-hashing the source before and after) to prove the
-original was untouched. If it cannot clone safely, it aborts and writes an error
-report rather than exposing an unusable session.
+The original session is evidence. `/wash` writes a candidate under a private
+staging directory, independently validates it, and only then atomically renames
+it to the final session filename. The source may grow by append while analysis
+runs, but any non-append mutation aborts publication; source integrity is checked
+again immediately before the rename. Temporary snapshots are deleted on every
+exit. Backups are created only after candidate validation and are retracted with
+a failed clone. Sensitive candidates, backups, manifests, and error reports are
+written with owner-only permissions.
 
 ### The manifest
 
 Each wash writes a JSON + Markdown manifest under `.claude/washes/` recording
-what was removed, why, and how it was replaced, plus repo state and a schema
-fingerprint. The manifest is for **audit only** — it is not injected into the
-resumed context.
+what was removed, why, and how it was replaced, plus repo state, analyzer sample
+accounting, impact in logical/user turns, adapter identity, a schema fingerprint,
+and SHA-256 bindings to the source snapshot and clone. Manifest v0.3 also records
+evidence-linked active claims. JSON and Markdown use individual atomic renames;
+an integrity-bound `.ready` marker is renamed last and is the atomic commit signal
+for Wash lineage. The manifest is for **audit only** — it is not injected into
+the resumed context.
 
 ---
 
@@ -210,6 +240,16 @@ By default the analyzer uses the **headless `claude -p` model backend** when
 `claude` is found on your `PATH`. If `claude` is not on `PATH` (or you pass
 `--heuristics-only` / `--no-model`), it falls back to a deterministic heuristic
 backend.
+
+Claude Code must already be authenticated for the model backend. A local
+Claude.ai Pro/Max login or any other provider supported by your Claude Code
+installation works; an Anthropic API key is not specifically required.
+
+The subprocess runs in an empty temporary working directory with Claude safe
+mode, no tools, no MCP configuration, no slash commands, no Chrome integration,
+no session persistence, and JSON-Schema-validated output. Transcript text is
+treated as untrusted classifier input, and each subprocess is capped at one
+turn.
 
 The model classifies **where contamination begins**; a deterministic detector
 decides the actual cut. To surface run-to-run model variance instead of hiding
@@ -222,6 +262,13 @@ capped at 5), clusters their proposed onsets into a **consensus**, and uses thei
   genuinely ambiguous, so confidence is capped and **review is forced**. The
   dissenting clusters are recorded as alternatives in the manifest.
 
+Invalid and clean samples remain in the denominator; the manifest records
+requested, completed, schema-valid, onset, clean, and invalid sample counts plus
+consensus fractions over all requested and valid samples. Onsets cluster in
+logical-turn space rather than raw JSONL distance. Long transcripts first expose
+bounded summaries of every selected window, including late-session windows, then
+run a full-fidelity localized refinement pass.
+
 This means a genuinely ambiguous session surfaces as low agreement plus a forced
 review prompt, rather than one lucky draw presented as authoritative.
 `--samples 5` gives a finer agreement gradient for hard cases; `--samples 1`
@@ -233,18 +280,17 @@ this flag.
 Confidence is a function of the *consequence* of the cut, not just the loudest
 signal. The calibration layer weighs:
 
-- **removalFraction** — how much of the session the cut removes (the dominant
-  term),
+- **conversational removal impact** — the maximum removed fraction across
+  logical turns, user turns, and estimated tokens (the dominant term),
 - **corroboration** — how many distinct signal types point at the same region,
 - **margin** — how clearly the chosen boundary leads the runner-up, and
 - **hint agreement** — whether the boundary lands near a user hint.
 
-Large cuts (removing **>60%** of records) always **force a review prompt** and
-cannot be silently applied — unless you explicitly pass `--aggressive`. A cut
-removing more than a third of the session cannot reach `high` confidence without
-strong corroboration and margin. Alternatives are **always** recorded in the
-manifest, so the safety valve can never be disabled by an overconfident large
-cut.
+Large cuts (removing **>60%** of conversational impact) are capped and flagged.
+`--aggressive` can acknowledge that consequence but cannot bypass mandatory
+human approval. Every decision, including `high`, requires review until held-out
+calibration supports a narrower automation policy. Alternatives are always
+recorded in the manifest.
 
 ---
 
@@ -293,9 +339,9 @@ wash-session [subcommand] [flags]
 | Flag | Description |
 | ---- | ----------- |
 | `--input <auto\|path>` | Source selection (default: `auto`). |
-| `--output-dir <dir>` | Manifest output directory (default: `.claude/washes`). |
+| `--output-dir <dir>` | In-project manifest output directory (default: `.claude/washes`); outside paths are rejected. |
 | `--dry-run` | Analyze and show the plan; write nothing. |
-| `--review` | Show boundary + alternatives + proposed tail; confirm before writing. |
+| `--review` | Compatibility flag; boundary/claim review is mandatory for every wash. |
 | `--force` | Wash even if the session looks clean (bypasses both clean-session gates). |
 
 ### Analyzer
@@ -321,13 +367,28 @@ and [Limitations](docs/limitations.md).
 | `--help`, `-h` | Show help and exit `0`. |
 | `--version` | Print version and exit `0`. |
 | `--token-cap <N>` | Replacement-tail token cap (default: `800`). |
-| `--resume-smoke-test` | Gated end-to-end resume smoke test (default: off). |
+| `--resume-smoke-test` | Run a real, tool-free loader canary that verifies returned session identity and exact prior corrective user message (default: off). |
 
-### Deferred flags
+### Subcommands
 
-These are parsed and reported as "not yet implemented" (non-error, no-op):
-`--rewrite-happy-path`, `--distill-prefix`, `--distill-all`,
-`--compress-prefix`, `--preserve-user-turns`, `--provider <name>`.
+| Command | Description |
+| ------- | ----------- |
+| `wash-session install [--force]` | Install the Claude Code slash command in the current project. |
+| `wash-session doctor` | Report Claude version, session location, and adapter compatibility. |
+
+### Real compatibility canary
+
+Run the complete create, wash, and resume check against your installed Claude
+Code with:
+
+```bash
+npm run canary:real
+```
+
+This uses the authentication already configured for the local `claude` command;
+it does not specifically require an API key. It makes real model calls and
+consumes usage from the configured account or provider. The temporary project
+and disposable sessions are removed when the check finishes.
 
 ### Exit codes
 
@@ -343,11 +404,19 @@ These are parsed and reported as "not yet implemented" (non-error, no-op):
 ## Safety notes
 
 - The original session is evidence — it is never modified.
-- The valid prefix is preserved exactly by default (no distillation unless
-  requested).
+- The valid prefix is preserved exactly except for required clone identity and
+  leaf reconciliation fields.
 - `/wash` cleans the *conversation*, not the *repository*. If the abandoned path
   left changes on disk, the replacement tail says so; revert or reconcile them
   before resuming.
+- The helper adds its backup and selected in-project manifest directories to
+  `.gitignore` before writing private artifacts; it performs no source-code or
+  git-history mutation.
+
+The checked-in [evaluation corpus](evaluation/README.md) defines logical-turn,
+asymmetric boundary metrics and reviewer/resume outcome reporting. Its fixtures
+are regression data, not a held-out accuracy claim.
 
 See [docs/limitations.md](docs/limitations.md) for the full list of known
-limitations.
+limitations and [docs/compatibility.md](docs/compatibility.md) for the adapter
+support matrix.

@@ -11,6 +11,7 @@ export interface SectionLimits {
   verifiedFacts: number;
   openQuestions: number;
   canonicalDirections: number;
+  userConstraints: number;
 }
 
 export const DEFAULT_LIMITS: SectionLimits = {
@@ -19,6 +20,7 @@ export const DEFAULT_LIMITS: SectionLimits = {
   verifiedFacts: 3,
   openQuestions: 2,
   canonicalDirections: 3,
+  userConstraints: 4,
 };
 
 /** Tighter limits used on the single regeneration pass. */
@@ -28,6 +30,7 @@ export const TIGHT_LIMITS: SectionLimits = {
   verifiedFacts: 2,
   openQuestions: 1,
   canonicalDirections: 2,
+  userConstraints: 2,
 };
 
 const OPEN_INTRO =
@@ -38,13 +41,6 @@ const CLOSED_INTRO =
   "I have already determined the successful route at a high level.";
 const CLOSED_NEXT_ACTION =
   "Please continue from this direction and avoid re-opening the ruled-out alternatives unless new evidence requires it.";
-
-/**
- * Procedural-only assistant acknowledgment. Never claims file inspection, test
- * runs, edits, or verification.
- */
-export const ASSISTANT_ACKNOWLEDGMENT =
-  "Understood. I will treat the ruled-out paths as constraints from you, preserve the verified facts, and look for a different implementation route before making changes.";
 
 function bulletList(items: string[]): string {
   return items.map((item) => `- ${item}`).join("\n");
@@ -98,6 +94,7 @@ export function renderOpenTemplate(
   proposal: AnalyzerProposal,
   reconciliation: ReconciliationClause,
   limits: SectionLimits,
+  userConstraints: string[] = [],
 ): string {
   const paths = cleanItems(ruledOutPaths(proposal)).slice(
     0,
@@ -117,6 +114,10 @@ export function renderOpenTemplate(
   );
 
   const blocks: string[] = [OPEN_INTRO];
+  const owned = cleanItems(userConstraints).slice(0, limits.userConstraints);
+  if (owned.length > 0) {
+    blocks.push(`User-owned constraints:\n${bulletList(owned)}`);
+  }
   if (paths.length > 0) {
     blocks.push(`I know the following path does not work:\n${bulletList(paths)}`);
   }
@@ -139,6 +140,7 @@ export function renderClosedTemplate(
   reconciliation: ReconciliationClause,
   limits: SectionLimits,
   evidenceBacked: boolean,
+  userConstraints: string[] = [],
 ): string {
   const directions = evidenceBacked
     ? cleanItems(proposal.resolutionEvidence.evidence).slice(
@@ -156,6 +158,10 @@ export function renderClosedTemplate(
   );
 
   const blocks: string[] = [CLOSED_INTRO];
+  const owned = cleanItems(userConstraints).slice(0, limits.userConstraints);
+  if (owned.length > 0) {
+    blocks.push(`User-owned constraints:\n${bulletList(owned)}`);
+  }
   // Canonical direction only when the resolution is evidence-backed.
   if (directions.length > 0) {
     blocks.push(`Use this as the canonical direction:\n${bulletList(directions)}`);

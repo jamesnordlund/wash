@@ -8,7 +8,7 @@ import { manifestContext } from "../manifest/helpers.js";
  * accidental rename/removal is caught deterministically:
  *
  *  1. the CLI flag set (as parsed by `src/cli/args.ts` and advertised in `--help`),
- *  2. the manifest v0.1 top-level JSON keys (built by `src/manifest`),
+ *  2. the manifest v0.2 top-level JSON keys (built by `src/manifest`),
  *  3. the output filename convention (no-colon UTC stamp).
  *
  * These are snapshotted AND asserted against an explicit expected set so a diff is
@@ -16,7 +16,7 @@ import { manifestContext } from "../manifest/helpers.js";
  * a deliberate contract change and must be reviewed.
  */
 
-/** Every long flag `src/cli/args.ts` recognises (active + deferred + meta). */
+/** Every long flag `src/cli/args.ts` recognises (active + meta). */
 const EXPECTED_FLAGS = [
   "--mode",
   "--turn",
@@ -41,12 +41,6 @@ const EXPECTED_FLAGS = [
   "--resume-smoke-test",
   "--help",
   "--version",
-  "--rewrite-happy-path",
-  "--distill-prefix",
-  "--distill-all",
-  "--compress-prefix",
-  "--preserve-user-turns",
-  "--provider",
 ] as const;
 
 const OUTPUT_FILENAME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z-wash\.(json|md)$/;
@@ -70,9 +64,7 @@ describe("contract surface", () => {
   });
 
   it("parser accepts every active flag without a usage error", () => {
-    // Value-taking flags get a dummy value; boolean flags stand alone. Deferred and
-    // meta flags are intentionally excluded here — they are covered by args/help
-    // tests — but their *names* are still locked by EXPECTED_FLAGS above.
+    // Value-taking flags get a dummy value; boolean flags stand alone.
     const argv = [
       "--mode", "auto",
       "--turn", "3",
@@ -96,13 +88,13 @@ describe("contract surface", () => {
     expect(() => parseArgs(argv)).not.toThrow();
   });
 
-  it("locks the manifest v0.1 top-level JSON keys (snapshot)", () => {
+  it("locks the manifest v0.3 top-level JSON keys (snapshot)", () => {
     const manifest = buildManifest(manifestContext());
-    expect(manifest.version).toBe("0.1");
+    expect(manifest.version).toBe("0.3");
     expect(Object.keys(manifest)).toMatchSnapshot();
   });
 
-  it("manifest top-level keys match the brief's v0.1 schema exactly", () => {
+  it("manifest top-level keys match the v0.3 schema exactly", () => {
     const manifest = buildManifest(manifestContext());
     expect(Object.keys(manifest)).toEqual([
       "version",
@@ -112,6 +104,7 @@ describe("contract surface", () => {
       "whitewashed_session",
       "boundary",
       "replacement_tail",
+      "evidence_backed_claims",
       "verified_facts",
       "failed_paths_to_avoid",
       "corrected_conclusions",
@@ -122,6 +115,9 @@ describe("contract surface", () => {
       "schema_fingerprint",
       "disk_reconciliation",
       "distillation",
+      "analyzer_sampling",
+      "session_adapter",
+      "artifact_integrity",
     ]);
   });
 

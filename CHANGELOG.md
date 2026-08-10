@@ -2,11 +2,57 @@
 
 All notable changes to `wash-session` (`/wash`) are documented here.
 
-This project is pre-release; everything below is grouped under a single
-unreleased entry. The format is loosely based on
+This project is experimental pre-alpha software. The format is loosely based on
 [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased] — 0.1.0
+## [0.1.1] — 2026-08-09
+
+### Safety and compatibility hardening
+
+- The model classifier now runs in an empty temporary directory with Claude safe
+  mode, no tools, strict/empty MCP configuration, slash commands and Chrome
+  disabled, no session persistence, a restricted environment, and JSON Schema
+  output validation.
+- Long transcripts now receive a bounded all-window coarse pass followed by a
+  localized full-fidelity refinement, so late-session records cannot be starved
+  by an early character cap.
+- Self-consistency now accounts separately for requested, valid, onset, clean,
+  and invalid samples; all-requested agreement drives confidence, and onset
+  clustering uses logical turns. Every decision now requires review; reviewers
+  can select a legal alternative and keep, edit, or drop generated claims.
+- Every typed hint is passed to the model and deterministically constrains the
+  legal boundary after semantic matching.
+- Clone and manifest construction uses private staging, independent validation,
+  a final append-aware source recheck, per-file atomic renames, an integrity-bound
+  readiness marker, and cleanup/retraction on tested failure boundaries.
+- Temporary snapshots are always disposed. Backups are delayed until validation,
+  retracted with failed clones, and sensitive artifacts use owner-only modes.
+- The session body no longer contains `wash-provenance`, synthetic vendor/model
+  identifiers, an invented assistant acknowledgment, or an invented
+  `last-prompt`. A native-shaped corrective user record is the resume leaf;
+  provenance, adapter identity, impact diagnostics, and SHA-256 bindings live in
+  manifest v0.3. Active facts, failed paths, and canonical directions carry
+  source record indices and hashes; unsupported analyzer claims are omitted.
+- Wash validates native session-record shapes and byte-rewrite compatibility
+  using a structural fingerprint; the recorded
+  Claude Code version is diagnostic, not a compatibility gate. The real
+  create/wash/resume canary passed locally with Claude Code 2.1.220 on
+  2026-08-09.
+- Validation now rejects malformed JSONL, unknown candidate record types,
+  duplicate UUIDs, unreachable/incorrect leaves, wrong session ids, malformed
+  tool interactions, removed-record hashes, and manifest hash mismatches.
+- `--resume-smoke-test` now runs a real tool-free, non-persistent Claude loader
+  against a distinct disposable clone, bound to the returned session id and
+  exact corrective user message. The reviewed target remains private until it
+  passes.
+- Cut severity and the clean-session post-gate now use logical-turn, user-turn,
+  and estimated-token impact rather than raw record percentage. Free/keep hints
+  no longer bypass clean-session detection.
+- A typed `WashPlan`, property-style mutation matrix, versioned evaluation
+  schema/reducer, and compatibility matrix were added.
+- `wash-session install` and `wash-session doctor` were added; advertised
+  no-op flags were removed. CI, package metadata/allowlisting, tarball checks,
+  and `SECURITY.md` were added.
 
 ### Initial `/wash` implementation
 
@@ -21,10 +67,8 @@ unreleased entry. The format is loosely based on
 - Audit manifest (JSON + Markdown) under `.claude/washes/` recording what was
   removed, why, and how it was replaced, plus repo state and a schema
   fingerprint. Audit only — never injected into the resumed context.
-- Never-overwrite guarantee: `/wash` always writes a new clone and validates it
-  (byte-hashing the source before and after) to prove the original was
-  untouched; it fails closed and writes an error report if it cannot clone
-  safely.
+- Never-overwrite guarantee: `/wash` always writes a new clone, validates source
+  integrity, and fails closed with an error report if it cannot clone safely.
 - Schema-drift safety: records a schema fingerprint and **aborts on unknown
   record types in the modified region** (exit `3`); unknown types in the
   preserved prefix are tolerated and copied verbatim.
@@ -33,8 +77,7 @@ unreleased entry. The format is loosely based on
   alias, `--since`, `--before`, `--after`, `--keep`, `--avoid`), I/O and flow
   (`--input`, `--output-dir`, `--dry-run`, `--review`), analyzer selection
   (`--heuristics-only` / `--no-model`), and meta flags (`--token-cap`,
-  `--resume-smoke-test`, `--help`, `--version`). Deferred flags parse as
-  non-error no-ops.
+  `--resume-smoke-test`, `--help`, `--version`).
 - Exit codes: `0` success/dry-run/help, `2` validation failed, `3` abort,
   `4` usage error.
 
@@ -45,11 +88,9 @@ unreleased entry. The format is loosely based on
   otherwise. The model *classifies* where contamination begins; a deterministic
   detector *decides* the cut.
 - **Consequence-aware confidence calibration.** Confidence is now a function of
-  the cut's consequence — removal fraction (dominant), corroboration, margin,
-  and hint agreement — not just the loudest signal. Cuts removing >60% of records
-  force a review prompt (unless `--aggressive`); high confidence is unreachable
-  above a one-third removal without strong corroboration and margin; alternatives
-  are always recorded.
+  the cut's consequence — logical-turn, user-turn, and estimated-token impact,
+  plus corroboration, margin, and hint agreement — not just the loudest signal.
+  Alternatives are always recorded and every result is reviewed before writing.
 - **Self-consistency.** The model path draws K independent samples (default 3,
   new `--samples <N>` / `--consistency <N>`, cap 5; `N=1` disables the ensemble),
   clusters their onsets into a consensus, and uses their agreement as confidence.
@@ -59,15 +100,12 @@ unreleased entry. The format is loosely based on
 - **Clean-session detection ("nothing to wash").** Two deterministic, overridable
   gates: a cheap heuristic pre-gate that short-circuits before any model call when
   there is no contamination signal, and a post-analysis gate that no-ops when the
-  detected boundary would remove less than 5% of records. Both write nothing and
-  exit `0`. New `--force` flag bypasses both gates (as do `--turn N` and any
-  hint).
-- **Clone provenance marker.** Every clone carries a `wash-provenance` sidecar
-  record so re-running `/wash` with auto-discovery excludes only actual clones —
-  a session that merely discusses or once ran `/wash` is no longer wrongly
-  dropped from discovery. The marker is a non-message META record, so it never
-  enters the conversation chain or the resume leaf. Exit `3` now also covers
-  "no clone possible."
+  detected boundary would remove less than 5% of conversational impact. Both
+  write nothing and exit `0`. `--force`, `--turn N`, and binding cut/onset hints
+  bypass both gates; free context and `--keep` do not assert contamination.
+- **Clone lineage.** Auto-discovery excludes published clone ids recorded in
+  external manifests, while sessions that merely discuss or once ran `/wash`
+  remain eligible. Exit `3` also covers "no clone possible."
 - **Heuristic latest-safe onset placement.** The heuristic backend's onset
   selection was recalibrated toward the latest safe boundary (preferring
   sustained-degradation clusters over the first blip) to reduce its early-boundary

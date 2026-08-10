@@ -2,10 +2,10 @@ import { describe, it, expect } from "vitest";
 import { buildManifest, washTimestamp } from "../../src/manifest/index.js";
 import { manifestContext, fixedClock } from "./helpers.js";
 
-describe("buildManifest — v0.1 shape", () => {
-  it("assembles the full v0.1 shape", () => {
+describe("buildManifest — v0.3 shape", () => {
+  it("assembles the full v0.3 shape", () => {
     const m = buildManifest(manifestContext());
-    expect(m.version).toBe("0.1");
+    expect(m.version).toBe("0.3");
     expect(m.mode).toBe("auto");
     expect(m.source_session.type).toBe("jsonl");
     expect(m.whitewashed_session.resume_command).toBe("claude --resume new-uuid");
@@ -14,17 +14,23 @@ describe("buildManifest — v0.1 shape", () => {
       claim: "zero runtime deps is required",
       evidence: "user statement",
       confidence: "medium",
+      record_index: 2,
     });
+    expect(m.evidence_backed_claims[0]).toEqual(expect.objectContaining({
+      id: "failed-path-example",
+      origin: "transcript",
+    }));
     expect(m.failed_paths_to_avoid[0].path).toBe("state-machine rewrite");
     expect(m.failed_paths_to_avoid[0].repo_cleanup_needed).toBe("yes");
     expect(m.commands_and_tests[0]).toEqual({
       command: "npm test",
       result: "pass",
       notes: "",
+      record_index: 8,
     });
     expect(m.open_questions).toEqual(["snap forward or backward on ties?"]);
     expect(m.relevant_files).toEqual(["src/parser.ts"]);
-    expect(m.schema_fingerprint.cli_version).toBe("1.2.3");
+    expect(m.schema_fingerprint.cli_version).toBe("2.1.220");
     expect(m.distillation).toEqual({
       prefix_distilled: false,
       tail_replaced: true,
@@ -59,7 +65,9 @@ describe("buildManifest — v0.1 shape", () => {
   });
 
   it("redacts transcript-derived secrets but preserves normal prose (D-01)", () => {
-    const hex = "a".repeat(60);
+    // Keep this distinct from the fixture's deliberately valid SHA-256 claim
+    // evidence, which is an integrity value and must remain in the manifest.
+    const hex = "b".repeat(60);
     const m = buildManifest(
       manifestContext({
         proposal: {

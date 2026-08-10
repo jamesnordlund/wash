@@ -25,6 +25,7 @@ export function tail(overrides: Partial<ReplacementTail> = {}): ReplacementTail 
     recordsWritten: 2,
     tokenEstimate: 20,
     mode: "open",
+    claims: [],
     ...overrides,
   };
 }

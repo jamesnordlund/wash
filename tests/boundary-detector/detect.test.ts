@@ -23,7 +23,6 @@ function baseOptions(overrides: Partial<WashOptions> = {}): WashOptions {
     forceHeuristics: true,
     tokenCap: 800,
     resumeSmokeTest: false,
-    deferredFlags: [],
     samples: 3,
     samplesRequested: 3,
     force: false,

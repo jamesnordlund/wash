@@ -20,7 +20,8 @@ User arguments (may be empty): `$ARGUMENTS`
    - `/wash open` → `--mode open`; `/wash closed` → `--mode closed`
    - free-text like `/wash the API surface discussion went wrong` → pass it as the
      semantic hint: `--hint "the API surface discussion went wrong"`
-   - `/wash --review` → `--review`; `/wash --dry-run` → `--dry-run`
+   - `/wash --review` → `--review` (review is mandatory in all modes);
+     `/wash --dry-run` → `--dry-run`
    - pass through any other recognized flags (`--conservative`, `--aggressive`,
      `--since/--before/--after/--keep/--avoid`, `--turn N`, `--output-dir`).
 2. **Never ask the user to count turns.** Contamination-boundary detection is automatic.
@@ -45,8 +46,10 @@ User arguments (may be empty): `$ARGUMENTS`
    with `--input` unless washing a *different* session than the current one.
 5. **Prefer automatic boundary detection.** Only fall back to `--turn N` if the user
    explicitly insists on a specific turn.
-6. The helper **creates a new whitewashed resumable session clone** — it never edits the
-   original. Confirm the clone was produced.
+6. The helper opens a mandatory review. Let the user choose a surfaced legal
+   boundary and keep, edit, or drop evidence-linked claims. Only after approval
+   does it create a new whitewashed resumable session clone; it never edits the
+   original.
 7. The helper **writes a wash manifest** (JSON + Markdown) under `.claude/washes/` for
    audit. Do not inject the manifest into the resumed context.
 8. **Report the resume command/path** the helper prints on stdout (e.g.
@@ -72,7 +75,7 @@ User arguments (may be empty): `$ARGUMENTS`
 ## Safety reminders
 
 - The original session is evidence — it is never modified.
-- The valid prefix is preserved exactly by default (no distillation unless the user asks).
+- The valid prefix is preserved exactly except for required clone identity and leaf references.
 - `/wash` cleans the *conversation*, not the *repository*. If the abandoned path left
   changes on disk, the replacement tail says so; advise the user to revert/reconcile
   before resuming.

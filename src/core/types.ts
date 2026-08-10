@@ -37,7 +37,6 @@ export interface WashOptions {
   forceHeuristics: boolean;
   tokenCap: number;
   resumeSmokeTest: boolean;
-  deferredFlags: string[];
   /** Model-path self-consistency K; parsed/clamped by cli (default 3, cap 5). Heuristic ignores. */
   samples: number;
   /** The raw pre-clamp `--samples`/`--consistency` value (defaults to `samples`); lets the cli surface the clamp notice without re-walking argv. */

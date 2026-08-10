@@ -29,6 +29,7 @@ export function renderMarkdown(m: WashManifest): string {
       "Boundary",
       [
         `- strategy: ${m.boundary.strategy}`,
+        `- selected_boundary_id: ${m.boundary.selected_boundary_id}`,
         `- confidence: ${m.boundary.confidence}`,
         `- preserve_through: ${m.boundary.preserve_through.message_index} (${m.boundary.preserve_through.summary})`,
         `- remove_from: ${m.boundary.remove_from.message_index} (${m.boundary.remove_from.summary})`,
@@ -37,6 +38,12 @@ export function renderMarkdown(m: WashManifest): string {
   );
 
   parts.push(section("Verified facts", bullets(m.verified_facts.map((f) => f.claim))));
+  parts.push(section(
+    "Evidence-backed active claims",
+    bullets(m.evidence_backed_claims.map((claim) =>
+      `${claim.id} [${claim.origin}] ${claim.text}`,
+    )),
+  ));
   parts.push(
     section("Failed paths to avoid", bullets(m.failed_paths_to_avoid.map((p) => p.path))),
   );

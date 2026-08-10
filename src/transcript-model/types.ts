@@ -9,7 +9,6 @@ export type RecordType =
   | "ai-title"
   | "queue-operation"
   | "attachment"
-  | "wash-provenance"
   | "unknown";
 
 export interface TranscriptRecord {

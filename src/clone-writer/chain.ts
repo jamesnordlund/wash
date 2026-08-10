@@ -1,7 +1,6 @@
 import type { Clock, UuidGen } from "../core/index.js";
 import type {
   ParsedTranscript,
-  TranscriptRecord,
 } from "../transcript-model/index.js";
 import type { ReplacementTail } from "../replacement-tail/index.js";
 
@@ -51,82 +50,39 @@ export interface ChainResult {
 }
 
 function buildUserRecord(
+  transcript: ParsedTranscript,
   uuid: string,
-  parentUuid: string,
+  parentUuid: string | null,
   sessionId: string,
   timestamp: string,
   content: string,
 ): string {
-  return JSON.stringify({
+  const template = [...transcript.records].reverse().find((record) =>
+    record.type === "user" &&
+    record.isMessage &&
+    record.toolResultIds.length === 0 &&
+    record.parsed !== null &&
+    typeof record.parsed === "object"
+  );
+  if (!template) {
+    throw new Error("claude-session-adapter: no native external user record template");
+  }
+  const native: Record<string, unknown> = {
+    ...(template.parsed as Record<string, unknown>),
     type: "user",
     uuid,
     parentUuid,
     sessionId,
-    version: "wash",
     timestamp,
     userType: "external",
     isSidechain: false,
-    isMeta: false,
     message: { role: "user", content },
-  });
-}
-
-function buildAssistantRecord(
-  uuid: string,
-  parentUuid: string,
-  sessionId: string,
-  timestamp: string,
-  text: string,
-): string {
-  return JSON.stringify({
-    type: "assistant",
-    uuid,
-    parentUuid,
-    sessionId,
-    version: "wash",
-    timestamp,
-    isSidechain: false,
-    message: {
-      role: "assistant",
-      id: `msg-${uuid}`,
-      model: "wash-synthetic",
-      content: [{ type: "text", text }],
-    },
-  });
-}
-
-function buildLastPromptRecord(
-  sessionId: string,
-  leafUuid: string,
-): string {
-  return JSON.stringify({
-    type: "last-prompt",
-    sessionId,
-    leafUuid,
-  });
-}
-
-/**
- * Build the sidecar provenance META record.
- * It is NOT a conversation message: no `uuid`/`parentUuid` in the chain, no
- * `message`. `sessionId` is the clone's new id (rewritten like every record);
- * `sourceSessionId` is the original session's id. It carries no failure-framing
- * text — every field is structural (`washClone`) or an opaque id.
- */
-export function buildProvenanceRecord(
-  newSessionId: string,
-  sourceSessionId: string | null,
-  createdAt: string,
-  schemaFingerprint: ParsedTranscript["schemaFingerprint"],
-): string {
-  return JSON.stringify({
-    type: "wash-provenance",
-    washClone: true,
-    sourceSessionId,
-    createdAt,
-    sessionId: newSessionId,
-    schemaFingerprint,
-  });
+  };
+  delete native["toolUseResult"];
+  delete native["parent_tool_use_id"];
+  delete native["isCompactSummary"];
+  delete native["compactMetadata"];
+  return JSON.stringify(native);
 }
 
 /**
@@ -134,12 +90,9 @@ export function buildProvenanceRecord(
  * preserved `last-prompt` leafUuid reconciled) plus fresh-UUID synthetic records
  * chained onto the last preserved record. Pure — no I/O.
  *
- * Chain integrity: the first synthetic record's parentUuid
- * equals the last preserved record's uuid; each subsequent synthetic record
- * chains to the previous synthetic record. `last-prompt.leafUuid` is set to the
- * final synthetic uuid (a preserved last-prompt is reconciled in place; if none
- * exists, a fresh one is appended). The legal cut guarantees no split tool pair,
- * so no dangling tool_result is possible.
+ * Chain integrity: the corrective user's parentUuid equals the last preserved
+ * message UUID. A preserved `last-prompt` is reconciled in place; the adapter
+ * never invents one. The legal cut guarantees no split tool pair.
  */
 export function chainSyntheticRecords(
   transcript: ParsedTranscript,
@@ -150,8 +103,9 @@ export function chainSyntheticRecords(
   clock: Clock,
 ): ChainResult {
   const records = transcript.records;
-  const lastPreserved: TranscriptRecord = records[preserveThroughIndex];
-  const parentOfFirstSynthetic = lastPreserved.uuid ?? "";
+  const parentOfFirstSynthetic = [...records.slice(0, preserveThroughIndex + 1)]
+    .reverse()
+    .find((record) => record.isMessage && record.uuid !== null)?.uuid ?? null;
   const timestamp = clock.now().toISOString();
 
   const synthetic: SyntheticRecord[] = [];
@@ -160,6 +114,7 @@ export function chainSyntheticRecords(
   synthetic.push({
     uuid: userUuid,
     raw: buildUserRecord(
+      transcript,
       userUuid,
       parentOfFirstSynthetic,
       newSessionId,
@@ -168,57 +123,17 @@ export function chainSyntheticRecords(
     ),
   });
 
-  let lastUuid = userUuid;
-  if (tail.syntheticAssistantMessage !== null) {
-    const asstUuid = uuid.next();
-    synthetic.push({
-      uuid: asstUuid,
-      raw: buildAssistantRecord(
-        asstUuid,
-        userUuid,
-        newSessionId,
-        timestamp,
-        tail.syntheticAssistantMessage,
-      ),
-    });
-    lastUuid = asstUuid;
-  }
+  const finalLeafUuid = userUuid;
 
-  const finalLeafUuid = lastUuid;
-
-  let sawLastPrompt = false;
   const preserved: PreservedLine[] = [];
   for (let i = 0; i <= preserveThroughIndex; i++) {
     const rec = records[i];
     let raw = rewriteSessionId(rec.raw, rec.sessionId, newSessionId);
     if (rec.type === "last-prompt") {
       raw = rewriteLeafUuid(raw, finalLeafUuid);
-      sawLastPrompt = true;
     }
     preserved.push({ index: i, raw });
   }
-
-  if (!sawLastPrompt) {
-    synthetic.push({
-      uuid: finalLeafUuid,
-      raw: buildLastPromptRecord(newSessionId, finalLeafUuid),
-    });
-  }
-
-  // Provenance sidecar — emitted LAST, strictly after finalLeafUuid and the
-  // last-prompt reconciliation, so it never becomes the resume leaf (placement is
-  // load-bearing). It carries no chain uuid/parentUuid.
-  const sourceSessionId =
-    records.find((r) => r.sessionId !== null)?.sessionId ?? null;
-  synthetic.push({
-    uuid: "",
-    raw: buildProvenanceRecord(
-      newSessionId,
-      sourceSessionId,
-      timestamp,
-      transcript.schemaFingerprint,
-    ),
-  });
 
   return { preserved, synthetic, finalLeafUuid };
 }

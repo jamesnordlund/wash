@@ -1,0 +1,1 @@
+tests/fixtures/crlf-utf8.jsonl -text -diff

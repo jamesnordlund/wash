@@ -1,4 +1,4 @@
-{"type":"user","uuid":"up-0","parentUuid":null,"sessionId":"sess-up","cwd":"/repo","gitBranch":"main","version":"1.2.3","timestamp":"2026-07-07T15:00:00Z","userType":"external","isSidechain":false,"message":{"role":"user","content":"Start the refactor."}}
-{"type":"telemetry-beacon","uuid":"up-1","parentUuid":"up-0","sessionId":"sess-up","version":"1.2.3","payload":{"event":"future-record-type-not-yet-known"}}
-{"type":"assistant","uuid":"up-2","parentUuid":"up-0","sessionId":"sess-up","version":"1.2.3","isSidechain":false,"requestId":"req-1","message":{"role":"assistant","id":"m1","model":"claude","content":[{"type":"text","text":"Beginning the refactor now."}]}}
-{"type":"user","uuid":"up-3","parentUuid":"up-2","sessionId":"sess-up","version":"1.2.3","userType":"external","isSidechain":false,"message":{"role":"user","content":"Looks good."}}
+{"type":"user","uuid":"up-0","parentUuid":null,"sessionId":"sess-up","cwd":"/repo","gitBranch":"main","version":"2.1.220","timestamp":"2026-07-07T15:00:00Z","userType":"external","isSidechain":false,"message":{"role":"user","content":"Start the refactor."}}
+{"type":"telemetry-beacon","uuid":"up-1","parentUuid":"up-0","sessionId":"sess-up","version":"2.1.220","payload":{"event":"future-record-type-not-yet-known"}}
+{"type":"assistant","uuid":"up-2","parentUuid":"up-0","sessionId":"sess-up","version":"2.1.220","isSidechain":false,"requestId":"req-1","message":{"role":"assistant","id":"m1","model":"claude","content":[{"type":"text","text":"Beginning the refactor now."}]}}
+{"type":"user","uuid":"up-3","parentUuid":"up-2","sessionId":"sess-up","version":"2.1.220","userType":"external","isSidechain":false,"message":{"role":"user","content":"Looks good."}}

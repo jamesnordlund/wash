@@ -7,8 +7,6 @@ I know the following path does not work:
 - rewriting the parser as a state machine
 
 Do not spend more time on:
-- adding a new runtime dependency for tokenization
-- changing the on-disk record schema
 - rewriting the parser as a state machine
 
 I know the following facts are relevant:
@@ -23,4 +21,4 @@ The working tree currently contains partial changes from the ruled-out approach 
 Please re-evaluate from this point and find a different route. Prefer the smallest change that satisfies the original requirement. Before editing, briefly state the plan and the evidence you are using."
 `;
 
-exports[`generateTail — open mode > matches the open-mode snapshot 2`] = `"Understood. I will treat the ruled-out paths as constraints from you, preserve the verified facts, and look for a different implementation route before making changes."`;
+exports[`generateTail — open mode > matches the open-mode snapshot 2`] = `null`;

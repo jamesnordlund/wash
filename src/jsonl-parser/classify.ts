@@ -11,7 +11,6 @@ const PINNED_TYPES: ReadonlySet<string> = new Set<RecordType>([
   "ai-title",
   "queue-operation",
   "attachment",
-  "wash-provenance",
 ]);
 
 export function classifyRecordType(parsed: unknown): RecordType {

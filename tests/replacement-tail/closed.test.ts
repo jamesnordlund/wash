@@ -10,8 +10,11 @@ describe("generateTail — closed mode", () => {
         "keep the parser line-based and add a thin classifier",
         "the resume smoke test passed on the reconstructed clone",
       ],
+      recordIndices: [2],
     },
-    negativeConstraints: ["rewriting the parser as a state machine"],
+    failedHypotheses: [
+      { text: "rewriting the parser as a state machine", recordIndex: 6 },
+    ],
     verifiedFacts: [
       { text: "zero runtime dependencies is a hard requirement", recordIndex: 2, evidence: "user statement" },
     ],
@@ -19,7 +22,9 @@ describe("generateTail — closed mode", () => {
 
   const unresolved = proposal({
     resolutionEvidence: { resolved: false, evidence: [] },
-    negativeConstraints: ["rewriting the parser as a state machine"],
+    failedHypotheses: [
+      { text: "rewriting the parser as a state machine", recordIndex: 6 },
+    ],
     verifiedFacts: [
       { text: "zero runtime dependencies is a hard requirement", recordIndex: 2, evidence: "user statement" },
     ],

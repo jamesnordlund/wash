@@ -126,15 +126,15 @@ describe("clean-session PRE-gate", () => {
 });
 
 describe("clean-session POST-gate", () => {
-  it("removalFraction < 5% => no-op, no tail/clone/manifest, exit 0", async () => {
+  it("conversational impact < 5% => no-op, no tail/clone/manifest, exit 0", async () => {
     const { dir, originalPath, cleanup: cleanIn } =
       await stageInput("clean-trivial-removal.jsonl");
     const { cwd, cleanup: cleanCwd } = await tempCwd();
 
-    // 22 records; consensus onset at 21 => remove 1 record (~4.5%) < CLEAN_REMOVAL_FLOOR.
+    // 52 records / 26 logical user turns; onset at 51 removes one turn (<5%).
     const deps = baseDeps(cwd, {
       boundaryCandidates: [
-        { idealIndex: 21, confidence: "high", summary: "late onset", evidence: ["e"] },
+        { idealIndex: 51, confidence: "high", summary: "late onset", evidence: ["e"] },
       ],
     });
 
@@ -147,10 +147,7 @@ describe("clean-session POST-gate", () => {
     expect(
       deps.lines.some((l) => /doesn't appear contaminated/.test(l)),
     ).toBe(true);
-    // floor, not round: 1/22 ≈ 4.5% must print "4%", never a "5%" that would
-    // contradict the strict `< 5%` gate threshold (M3).
-    expect(deps.lines.some((l) => /remove only 4% of records/.test(l))).toBe(true);
-    expect(deps.lines.some((l) => /remove only 5% of records/.test(l))).toBe(false);
+    expect(deps.lines.some((l) => /conversational impact/.test(l))).toBe(true);
     await noArtifacts(cwd, dir);
 
     await cleanIn();
@@ -162,7 +159,7 @@ describe("clean-session POST-gate", () => {
       await stageInput("clean-trivial-removal.jsonl");
     const { cwd, cleanup: cleanCwd } = await tempCwd();
 
-    // Consensus onset at 10 => remove ~11/22 (~50%) — a substantive cut.
+    // Consensus onset at 10 removes most logical turns — a substantive cut.
     const deps = baseDeps(cwd, {
       boundaryCandidates: [
         { idealIndex: 10, confidence: "high", summary: "onset", evidence: ["e"] },
@@ -188,13 +185,13 @@ describe("clean-session POST-gate", () => {
     const { cwd, cleanup: cleanCwd } = await tempCwd();
 
     // agreement present => the consensus candidate is [0]; later candidates become
-    // `disagreement-onset-*` alternatives. Consensus at 21 (trivial) fires the gate;
+    // `disagreement-onset-*` alternatives. Consensus at 51 (trivial) fires the gate;
     // the dissenting onset at 2 is noted.
     const deps = baseDeps(cwd, {
       agreement: 0.66,
       sampleCount: 3,
       boundaryCandidates: [
-        { idealIndex: 21, confidence: "high", summary: "consensus", evidence: ["e"], support: 2 },
+        { idealIndex: 51, confidence: "high", summary: "consensus", evidence: ["e"], support: 2 },
         { idealIndex: 2, confidence: "medium", summary: "dissent", evidence: ["d"], support: 1 },
       ],
     });
@@ -245,7 +242,7 @@ describe("clean-session overrides bypass BOTH gates", () => {
     // proceeds — proving the override bypasses the gate.
     const deps = baseDeps(cwd, {
       boundaryCandidates: [
-        { idealIndex: 21, confidence: "high", summary: "late onset", evidence: ["e"] },
+        { idealIndex: 51, confidence: "high", summary: "late onset", evidence: ["e"] },
       ],
     });
 
@@ -263,7 +260,7 @@ describe("clean-session overrides bypass BOTH gates", () => {
     await cleanCwd();
   });
 
-  it("a hint washes a no-signal fixture (bypasses the PRE-gate)", async () => {
+  it("a free-form hint does not assert contamination or bypass the PRE-gate", async () => {
     const { originalPath, cleanup: cleanIn } =
       await stageInput("resolved-with-evidence.jsonl");
     const { cwd, cleanup: cleanCwd } = await tempCwd();
@@ -281,8 +278,27 @@ describe("clean-session overrides bypass BOTH gates", () => {
     restore();
 
     expect(code).toBe(0);
-    expect(stdout.join("").trim()).toBe("claude --resume u-0");
+    expect(stdout.join("").trim()).toBe("");
+    expect(deps.lines.some((line) => /no contamination signal/.test(line))).toBe(true);
 
+    await cleanIn();
+    await cleanCwd();
+  });
+
+  it("a matching free-form hint remains context-only on a no-signal session", async () => {
+    const { originalPath, cleanup: cleanIn } = await stageInput("unresolved.jsonl");
+    const { cwd, cleanup: cleanCwd } = await tempCwd();
+    const deps = baseDeps(cwd);
+    const { lines: stdout, restore } = captureStdout();
+    const code = await run([
+      "--input", originalPath,
+      "--heuristics-only",
+      "--hint", "race condition flaky",
+    ], deps);
+    restore();
+    expect(code).toBe(0);
+    expect(stdout.join("")).toBe("");
+    expect(deps.lines.some((line) => /no contamination signal/.test(line))).toBe(true);
     await cleanIn();
     await cleanCwd();
   });
@@ -319,7 +335,7 @@ describe("clean-session under --dry-run prints the same determination", () => {
     const { cwd, cleanup: cleanCwd } = await tempCwd();
     const deps = baseDeps(cwd, {
       boundaryCandidates: [
-        { idealIndex: 21, confidence: "high", summary: "late onset", evidence: ["e"] },
+        { idealIndex: 51, confidence: "high", summary: "late onset", evidence: ["e"] },
       ],
     });
 

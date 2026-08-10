@@ -15,9 +15,9 @@ describe("JSONL fixtures parse and carry their structural marker", () => {
     expect(t.washInvocationIndex).toBeNull();
   });
 
-  it("clean-trivial-removal: a strong early reset survives the guard but ~22 valid records make a trivial tail cut", () => {
+  it("clean-trivial-removal: a strong early reset survives the guard but 52 records make a one-turn tail cut trivial", () => {
     const t = parseJsonl(loadFixture("clean-trivial-removal.jsonl"), deps);
-    expect(t.records).toHaveLength(22);
+    expect(t.records).toHaveLength(52);
     const blob = t.records.map((r) => r.raw).join("\n");
     expect(/start over from scratch/i.test(blob)).toBe(true);
   });

@@ -58,7 +58,7 @@ function classify(t: ParsedTranscript): {
   agentSpeculation: ClassifiedItem[];
   toolObservations: ClassifiedItem[];
   testResults: AnalyzerProposal["testResults"];
-  resolutionEvidence: { resolved: boolean; evidence: string[] };
+  resolutionEvidence: { resolved: boolean; evidence: string[]; recordIndices: number[] };
 } {
   const verifiedFacts: ClassifiedItem[] = [];
   const userInstructions: ClassifiedItem[] = [];
@@ -66,6 +66,7 @@ function classify(t: ParsedTranscript): {
   const toolObservations: ClassifiedItem[] = [];
   const testResults: AnalyzerProposal["testResults"] = [];
   const evidence: string[] = [];
+  const evidenceRecords = new Set<number>();
   let resolved = false;
 
   for (const rec of t.records) {
@@ -81,6 +82,7 @@ function classify(t: ParsedTranscript): {
           testResults.push({ command: "test", result: "pass", recordIndex: rec.index });
           verifiedFacts.push({ text: out, recordIndex: rec.index, evidence: "tool output (test pass)" });
           evidence.push("tests passed");
+          evidenceRecords.add(rec.index);
           resolved = true;
         } else if (TEST_FAIL_RE.test(out)) {
           testResults.push({ command: "test", result: "fail", recordIndex: rec.index });
@@ -92,6 +94,7 @@ function classify(t: ParsedTranscript): {
         if (CONFIRM_RE.test(text)) {
           resolved = true;
           evidence.push("user confirmation");
+          evidenceRecords.add(rec.index);
         }
       }
     } else if (rec.type === "assistant") {
@@ -106,7 +109,11 @@ function classify(t: ParsedTranscript): {
     agentSpeculation,
     toolObservations,
     testResults,
-    resolutionEvidence: { resolved, evidence },
+    resolutionEvidence: {
+      resolved,
+      evidence,
+      recordIndices: [...evidenceRecords],
+    },
   };
 }
 
@@ -124,17 +131,16 @@ function extractRelevantFiles(t: ParsedTranscript): string[] {
 }
 
 /**
- * Bias signal onset by hints. Hints are semantic, matched by
- * token overlap against record text. `--avoid`/`--since`/`--after` pull the
- * onset earlier (toward the hinted concept); `--keep`/`--before` protect later
- * records by keeping the onset no earlier than the hinted region.
+ * Bias signal onset by binding hints. Free-form context is intentionally not a
+ * contamination signal. `--avoid`/`--since`/`--after` pull the onset toward the
+ * hinted concept; `--keep`/`--before` protect later records.
  */
 function applyHintBias(
   candidates: BoundaryCandidate[],
   t: ParsedTranscript,
   hints: Hints,
 ): BoundaryCandidate[] {
-  const avoidHint = hints.avoid ?? hints.since ?? hints.after ?? hints.free;
+  const avoidHint = hints.avoid ?? hints.since ?? hints.after;
   const keepHint = hints.keep ?? hints.before;
 
   if (avoidHint) {
@@ -210,6 +216,7 @@ export class HeuristicBackend implements AnalyzerBackend {
         evidence: region.map((r) => `${r.kind} at record ${r.recordIndex}`),
         strength: Math.max(...region.map((r) => weightStrength(r.weight))),
         support: new Set(region.map((r) => r.kind)).size,
+        distinctSignalClasses: new Set(region.map((r) => r.kind)).size,
       };
     };
 

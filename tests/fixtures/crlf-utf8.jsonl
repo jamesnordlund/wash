@@ -1,2 +1,2 @@
-{"type":"user","uuid":"cr-0","parentUuid":null,"sessionId":"sess-cr","version":"1.2.3","isSidechain":false,"message":{"role":"user","content":"Café — 日本語テスト — 🚀 rocket"}}
-{"type":"assistant","uuid":"cr-1","parentUuid":"cr-0","sessionId":"sess-cr","version":"1.2.3","isSidechain":false,"message":{"role":"assistant","id":"m1","model":"claude","content":[{"type":"text","text":"Réponse en français avec accents é à ù and 漢字."}]}}
+{"type":"user","uuid":"cr-0","parentUuid":null,"sessionId":"sess-cr","version":"2.1.220","isSidechain":false,"message":{"role":"user","content":"Café — 日本語テスト — 🚀 rocket"}}
+{"type":"assistant","uuid":"cr-1","parentUuid":"cr-0","sessionId":"sess-cr","version":"2.1.220","isSidechain":false,"message":{"role":"assistant","id":"m1","model":"claude","content":[{"type":"text","text":"Réponse en français avec accents é à ù and 漢字."}]}}

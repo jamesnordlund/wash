@@ -49,7 +49,7 @@ describe("calibrateConfidence — worked example (the real 162-record failure)",
     );
     expect(result.confidence).toBe("medium");
     expect(result.forceReview).toBe(true);
-    expect(result.reasons[0]).toMatch(/removalFraction=0\.95 ≥ 0\.6.*forces review/);
+    expect(result.reasons[0]).toMatch(/removalImpact=0\.95 ≥ 0\.6.*forces review/);
     // corroboration=1 also independently withholds high.
     expect(result.reasons.some((r) => /corroboration=1/.test(r))).toBe(true);
   });
@@ -91,6 +91,44 @@ describe("calibrateConfidence — one dominant, corroborated, well-separated, lo
     );
     expect(result.confidence).toBe("high");
     expect(result.forceReview).toBe(false);
+  });
+});
+
+describe("calibrateConfidence — conversational impact governs record-count diagnostics", () => {
+  it("does not cap confidence merely because many metadata records are removed", () => {
+    const chosen = cand({ idealIndex: 50, strength: 1, support: 2 });
+    const result = calibrateConfidence(input({
+      totalRecords: 100,
+      preserveThroughIndex: 49,
+      chosen,
+      candidates: [chosen],
+      removalImpact: {
+        logicalTurnFraction: 0.02,
+        userTurnFraction: 0.02,
+        tokenFraction: 0.03,
+      },
+    }));
+    expect(result.removalFraction).toBe(0.5);
+    expect(result.consequenceFraction).toBe(0.03);
+    expect(result.confidence).toBe("high");
+  });
+
+  it("forces review when a small record slice removes most meaningful turns", () => {
+    const chosen = cand({ idealIndex: 98, strength: 1, support: 2 });
+    const result = calibrateConfidence(input({
+      totalRecords: 100,
+      preserveThroughIndex: 97,
+      chosen,
+      candidates: [chosen],
+      removalImpact: {
+        logicalTurnFraction: 0.75,
+        userTurnFraction: 1,
+        tokenFraction: 0.1,
+      },
+    }));
+    expect(result.removalFraction).toBe(0.02);
+    expect(result.consequenceFraction).toBe(1);
+    expect(result.forceReview).toBe(true);
   });
 });
 

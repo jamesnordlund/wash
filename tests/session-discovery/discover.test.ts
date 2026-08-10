@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, mkdir, writeFile, rm, readFile, utimes } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm, readFile, readdir, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import {
   discoverSource,
+  disposeSource,
   snapshotCopy,
   normalizeSessionId,
   resolveProjectSessionDir,
@@ -11,8 +13,7 @@ import {
 } from "../../src/session-discovery/index.js";
 
 const NORMAL = `{"type":"user","uuid":"u0","sessionId":"s","message":{"role":"user","content":"hello there"}}\n`;
-// A real wash OUTPUT: carries the precise provenance marker every clone embeds.
-const CLONE = `{"type":"user","uuid":"c0","sessionId":"c","message":{"role":"user","content":"hi"}}\n{"type":"wash-provenance","washClone":true,"sourceSessionId":"orig","createdAt":"2026-07-07T21:14:33.000Z","sessionId":"c","schemaFingerprint":{"cli_version":null,"observed_record_types":["user"]}}\n`;
+const CLONE = `{"type":"user","uuid":"c0","sessionId":"c","message":{"role":"user","content":"hi"}}\n`;
 // A session that merely INVOKED /wash earlier (no clone marker): a legitimate
 // future wash target, must NOT be excluded from discovery.
 const WASH_INVOKED = `{"type":"user","uuid":"w0","sessionId":"w","message":{"role":"user","content":"/wash"}}\n{"type":"system","subtype":"local_command","command":"/wash","content":"Running /wash"}\n`;
@@ -56,10 +57,12 @@ describe("normalizeSessionId", () => {
 
 describe("discoverSource + snapshotCopy", () => {
   let home: string;
-  const cwd = "/some/project/dir";
+  let cwd: string;
 
   beforeEach(async () => {
     home = await mkdtemp(join(tmpdir(), "wash-home-"));
+    cwd = join(home, "project");
+    await mkdir(cwd, { recursive: true });
   });
 
   afterEach(async () => {
@@ -75,6 +78,24 @@ describe("discoverSource + snapshotCopy", () => {
     return path;
   }
 
+  async function recordClone(sessionId: string): Promise<void> {
+    const dir = join(cwd, ".claude", "washes");
+    await mkdir(dir, { recursive: true });
+    const manifest = `2026-07-07T21-14-33Z-${sessionId}-wash.json`;
+    const body = JSON.stringify({
+      whitewashed_session: { session_id: sessionId },
+    });
+    await writeFile(join(dir, manifest), body);
+    await writeFile(
+      join(dir, `2026-07-07T21-14-33Z-${sessionId}-wash.ready`),
+      JSON.stringify({
+        manifest,
+        manifest_sha256: createHash("sha256").update(body).digest("hex"),
+        clone_session_id: sessionId,
+      }),
+    );
+  }
+
   function deps(interactive = false): DiscoveryDeps {
     return {
       clock: { now: () => new Date("2026-07-07T21:14:33.000Z") },
@@ -85,10 +106,11 @@ describe("discoverSource + snapshotCopy", () => {
     };
   }
 
-  it("picks the newest non-clone JSONL, excluding real wash clones (marker present)", async () => {
+  it("picks the newest non-clone JSONL using external manifest lineage", async () => {
     await stage("old.jsonl", NORMAL, new Date("2026-07-07T10:00:00Z"));
     await stage("new.jsonl", NORMAL, new Date("2026-07-07T20:00:00Z"));
     await stage("clone.jsonl", CLONE, new Date("2026-07-07T21:00:00Z"));
+    await recordClone("clone");
 
     const source = await discoverSource({ input: "auto", deps: deps() });
     expect(source.originalPath?.endsWith("new.jsonl")).toBe(true);
@@ -115,9 +137,24 @@ describe("discoverSource + snapshotCopy", () => {
     await stage("older.jsonl", NORMAL, new Date("2026-07-07T18:00:00Z"));
     await stage("newer.jsonl", NORMAL, new Date("2026-07-07T20:00:00Z"));
     await stage("newest-clone.jsonl", CLONE, new Date("2026-07-07T22:00:00Z"));
+    await recordClone("newest-clone");
 
     const source = await discoverSource({ input: "auto", deps: deps() });
     expect(source.originalPath?.endsWith("newer.jsonl")).toBe(true);
+  });
+
+  it("does not trust a tampered readiness marker as clone lineage", async () => {
+    await stage("older.jsonl", NORMAL, new Date("2026-07-07T18:00:00Z"));
+    await stage("tampered.jsonl", CLONE, new Date("2026-07-07T22:00:00Z"));
+    await recordClone("tampered");
+    const washes = join(cwd, ".claude", "washes");
+    const manifest = (await readdir(washes)).find((entry) => entry.endsWith("-wash.json"))!;
+    await writeFile(join(washes, manifest), JSON.stringify({
+      whitewashed_session: { session_id: "some-other-session" },
+    }));
+
+    const source = await discoverSource({ input: "auto", deps: deps() });
+    expect(source.originalPath?.endsWith("tampered.jsonl")).toBe(true);
   });
 
   it("non-interactive ambiguity picks newest with an explicit warning", async () => {
@@ -134,8 +171,9 @@ describe("discoverSource + snapshotCopy", () => {
   it("snapshotCopy always copies the source to a distinct temp path", async () => {
     const path = await stage("live.jsonl", NORMAL, new Date());
     const snap = await snapshotCopy(path, deps());
-    expect(snap).not.toBe(path);
-    expect(await readFile(snap, "utf8")).toBe(NORMAL);
+    expect(snap.snapshotPath).not.toBe(path);
+    expect(await readFile(snap.snapshotPath, "utf8")).toBe(NORMAL);
+    await rm(snap.snapshotRoot, { recursive: true, force: true });
   });
 
   it("discoverSource reads a snapshot copy, never the live path", async () => {
@@ -143,6 +181,8 @@ describe("discoverSource + snapshotCopy", () => {
     const source = await discoverSource({ input: "auto", deps: deps() });
     expect(source.snapshotPath).not.toBe(source.originalPath);
     expect(await readFile(source.snapshotPath, "utf8")).toBe(NORMAL);
+    await disposeSource(source);
+    await expect(readFile(source.snapshotPath, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("activeSessionId resolves the active session exactly, ignoring newer files and ambiguity", async () => {
@@ -208,6 +248,7 @@ describe("discoverSource + snapshotCopy", () => {
     expect(source.originalPath).toBe(explicit);
     expect(source.snapshotPath).not.toBe(explicit);
     expect(await readFile(source.snapshotPath, "utf8")).toBe(NORMAL);
+    await disposeSource(source);
     await rm(dir, { recursive: true, force: true });
   });
 });

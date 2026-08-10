@@ -117,6 +117,22 @@ describe("e2e happy path (auto mode, user-correction fixture)", () => {
         recordsWritten: manifest.replacement_tail.records_written,
         tokenEstimate: 0,
         mode: manifest.mode === "closed" ? "closed" : "open",
+        claims: manifest.evidence_backed_claims.map((claim: {
+          id: string;
+          kind: "verified-fact" | "failed-path" | "canonical-direction";
+          text: string;
+          origin: "transcript" | "reviewer";
+          evidence: { record_index: number; source_record_sha256: string }[];
+        }) => ({
+          id: claim.id,
+          kind: claim.kind,
+          text: claim.text,
+          origin: claim.origin,
+          evidence: claim.evidence.map((evidence) => ({
+            recordIndex: evidence.record_index,
+            sourceRecordSha256: evidence.source_record_sha256,
+          })),
+        })),
       },
       manifestPath: join(washesDir, manifestJson!),
     });

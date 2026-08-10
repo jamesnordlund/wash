@@ -3,6 +3,7 @@ import {
   ClaudeCliBackend,
   coarseScan,
   parseLooseJson,
+  safeClaudeEnvironment,
   type RunClaudeProcess,
 } from "../../src/analyzer/claude-cli.js";
 import { HeuristicBackend } from "../../src/analyzer/heuristic.js";
@@ -75,7 +76,12 @@ describe("ClaudeCliBackend — invalid JSON → repair → heuristic fallback", 
     // execFile-based system runner is never reached; only our fake ran.
     expect(runner).toHaveBeenCalled();
     for (const call of runner.mock.calls) {
-      expect(call[0]).toEqual(["-p", "--output-format", "json"]);
+      expect(call[0]).toEqual(expect.arrayContaining([
+        "--safe-mode", "-p", "--tools", "", "--strict-mcp-config",
+        "--disable-slash-commands", "--no-session-persistence", "--no-chrome",
+        "--max-turns", "1",
+        "--json-schema",
+      ]));
     }
   });
 });
@@ -97,8 +103,28 @@ describe("ClaudeCliBackend — valid envelope parses", () => {
         evidence: ["model"],
         strength: 0.9,
         support: 1,
+        distinctSignalClasses: 1,
       },
     ]);
+  });
+
+  it("redacts transcript snippets and typed hints before invoking Claude", async () => {
+    const secret = "sk-ABCDEF0123456789abcdefGHIJ";
+    const input = inputFor("user-correction.jsonl");
+    input.transcript = parseJsonl(
+      loadFixture("user-correction.jsonl").replace(
+        "Please rename the config loader to ConfigService.",
+        `Please use ${secret}`,
+      ),
+      parserDeps,
+    );
+    input.hints = { free: `credential ${secret}` };
+    const runner = vi.fn<RunClaudeProcess>(async () => ok(validEnvelope));
+    await new ClaudeCliBackend({ runClaudeProcess: runner, logger: silentLogger })
+      .analyze(input);
+    const prompt = runner.mock.calls[0][1];
+    expect(prompt).not.toContain(secret);
+    expect(prompt).toContain("[redacted]");
   });
 
   it("extracts a payload nested in a result envelope", async () => {
@@ -175,6 +201,24 @@ describe("parseLooseJson — tolerant salvage of model text", () => {
 
   it("returns null on unparseable garbage", () => {
     expect(parseLooseJson("this is not json {{{")).toBeNull();
+  });
+});
+
+describe("safeClaudeEnvironment", () => {
+  it("keeps auth/network essentials and strips ambient execution customization", () => {
+    const env = safeClaudeEnvironment({
+      PATH: "/bin",
+      HOME: "/home/test",
+      ANTHROPIC_API_KEY: "secret",
+      HTTPS_PROXY: "http://proxy",
+      NODE_OPTIONS: "--require hostile.js",
+      CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "/untrusted",
+    });
+    expect(env.PATH).toBe("/bin");
+    expect(env.ANTHROPIC_API_KEY).toBe("secret");
+    expect(env.HTTPS_PROXY).toBe("http://proxy");
+    expect(env.NODE_OPTIONS).toBeUndefined();
+    expect(env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD).toBeUndefined();
   });
 });
 
@@ -274,11 +318,80 @@ describe("ClaudeCliBackend — buildPrompt specifies schema and includes content
     // At least one record's content snippet is present (index-labelled line).
     expect(captured).toMatch(/#\d+ \w+.*: \S/);
   });
+
+  it("passes every hint mode as a typed block", async () => {
+    let captured = "";
+    const runner = vi.fn<RunClaudeProcess>(async (_args, prompt) => {
+      captured = prompt;
+      return ok(validEnvelope);
+    });
+    const input = inputFor("user-correction.jsonl");
+    input.hints = {
+      free: "general",
+      since: "start here",
+      before: "before here",
+      after: "after here",
+      keep: "preserve this",
+      avoid: "exclude this",
+    };
+    await new ClaudeCliBackend({ runClaudeProcess: runner, logger: silentLogger })
+      .analyze(input);
+    expect(captured).toContain('"onset_at_or_after":"start here"');
+    expect(captured).toContain('"cut_before":"before here"');
+    expect(captured).toContain('"cut_after":"after here"');
+    expect(captured).toContain('"must_preserve":["preserve this"]');
+    expect(captured).toContain('"must_exclude":["exclude this"]');
+    expect(captured).toContain('"general_context":"general"');
+  });
 });
 
 describe("coarseScan — long-transcript windowing", () => {
   it("returns a single window for short transcripts", () => {
     const windows = coarseScan(inputFor("user-correction.jsonl"));
     expect(windows).toEqual([{ start: 0, end: 4 }]);
+  });
+
+  it("includes late-session content in the coarse prompt and runs a localized refinement", async () => {
+    const lines: string[] = [];
+    for (let i = 0; i < 260; i++) {
+      const content = i === 259
+        ? `LATE_ONSET_SENTINEL ${"z".repeat(300)}`
+        : `record-${i} ${"x".repeat(300)}`;
+      lines.push(JSON.stringify({
+        type: i % 2 === 0 ? "user" : "assistant",
+        uuid: `long-${i}`,
+        parentUuid: i === 0 ? null : `long-${i - 1}`,
+        sessionId: "long-session",
+        version: "2.1.220",
+        isSidechain: false,
+        userType: i % 2 === 0 ? "external" : undefined,
+        message: {
+          role: i % 2 === 0 ? "user" : "assistant",
+          content,
+        },
+      }));
+    }
+    const input: AnalyzerInput = {
+      ...inputFor("user-correction.jsonl"),
+      transcript: parseJsonl(lines.join("\n") + "\n", parserDeps),
+    };
+    const prompts: string[] = [];
+    const lateEnvelope = JSON.stringify({
+      ...JSON.parse(validEnvelope),
+      boundaryCandidates: [
+        { idealIndex: 250, confidence: "high", summary: "late onset", evidence: ["late"] },
+      ],
+    });
+    const runner = vi.fn<RunClaudeProcess>(async (_args, prompt) => {
+      prompts.push(prompt);
+      return ok(lateEnvelope);
+    });
+    await new ClaudeCliBackend({ runClaudeProcess: runner, logger: silentLogger })
+      .analyze(input);
+    expect(runner).toHaveBeenCalledTimes(2);
+    expect(prompts[0]).toContain("coarse window localization");
+    expect(prompts[0]).toContain("LATE_ONSET_SENTINEL");
+    expect(prompts[1]).toContain("localized full-fidelity refinement");
+    expect(prompts[1]).toContain("#250");
   });
 });

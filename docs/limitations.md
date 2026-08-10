@@ -10,11 +10,16 @@ harness versions. `/wash` mitigates this in two ways:
 
 - It records a **schema fingerprint** (CLI version + observed record types) in
   the manifest.
-- It **aborts on unknown records in the modified region.** If any record between
-  the cut boundary and the `/wash` invocation has a type `/wash` does not
-  recognize, the tool writes nothing and exits with code `3`
-  (`unknown-record-in-modified-region`). Unknown record types that appear only
-  in the *preserved prefix* are tolerated and copied verbatim.
+- It first **aborts on unknown records in the modified region**, then requires
+  the `claude-jsonl` adapter to recognize the complete source fingerprint before
+  any candidate is staged. Unknown types in either the removed suffix or the
+  preserved prefix therefore fail closed with exit code `3`.
+- The session adapter validates identity/version/parent fields plus message and
+  leaf shapes, and requires byte-rewrite-compatible identity fields.
+  The version value must be internally consistent and syntactically valid, but
+  is not allowlisted. Structurally compatible versions without a canary are
+  reported as untested. Versioned sanitized fixtures and status live under
+  `tests/fixtures/compatibility/`.
 
 If a future harness version changes the schema, expect `/wash` to fail closed
 rather than produce a corrupt clone.
@@ -30,8 +35,10 @@ or reviewing the compacted summary before resuming.
 
 ## `/wash` cleans the conversation, not the repository
 
-`/wash` operates on the *conversation transcript* only. It never touches your
-working tree, and it never runs git mutations. If the abandoned path left
+`/wash` operates on the *conversation transcript* only. It never changes project
+source files or git history. Its one repository-hygiene mutation is adding the
+private artifact directories to `.gitignore` before staging;
+`wash-session install` performs the same hygiene. If the abandoned path left
 changes on disk, the replacement tail includes a reconciliation clause naming
 the affected files and telling you to revert or reconcile them — but you must do
 that yourself before resuming.
@@ -49,9 +56,15 @@ backend:
   `--no-model`) to force the heuristic backend regardless of `PATH`. This makes
   runs deterministic and offline-safe.
 
-The model backend is invoked read-only and out-of-process; invalid model output
-degrades safely (one repair retry per sample, then heuristic fallback if every
-sample is invalid).
+The model backend is invoked out-of-process in an empty temporary working
+directory with `--safe-mode`, an empty tool set, strict/empty MCP configuration,
+slash commands disabled, Chrome disabled, no session persistence, one maximum
+turn, and a JSON Schema. Authentication/provider variables are retained, but ambient Claude/Node
+customization variables are not. Transcript snippets and typed hints are
+secret-redacted before prompt construction. This prevents transcript prompt injection from
+turning the classifier into a tool-using agent. Invalid model output degrades
+safely (one repair retry per sample, then heuristic fallback with zero-agreement
+diagnostics if every sample is invalid).
 
 ## The heuristic backend is a limited fallback
 
@@ -65,8 +78,8 @@ session — while short/no-signal sessions correctly hit the "nothing to wash"
 pre-gate.
 
 The consequence-aware confidence calibration contains this: those huge
-heuristic cuts are capped at `medium` confidence and **forced to review** rather
-than silently applied. But the underlying limitation stands — on sessions where
+heuristic cuts are capped at `medium`. Every wash currently requires review,
+regardless of confidence. But the underlying limitation stands — on sessions where
 the heuristic cannot localize mid-session contamination, it will either report
 clean or over-remove. **The model path is primary and handles these cases**; use
 `--heuristics-only` only when you need offline/deterministic runs and accept the
@@ -75,21 +88,70 @@ coarser boundary.
 ## Model non-determinism is managed, not eliminated
 
 The model backend is inherently non-deterministic. `/wash` **manages** this with
-self-consistency (K independent samples clustered into a consensus, agreement
-used as confidence) — it does not eliminate it. The effect is that a genuinely
+self-consistency (K independent samples clustered by logical turn into a
+consensus, agreement used as confidence) — it does not eliminate it. Invalid
+and clean samples reduce all-requested agreement rather than disappearing. The
+effect is that a genuinely
 ambiguous session surfaces as **low agreement plus a forced review prompt**,
 rather than a stable single answer that happens to be one lucky draw. When you
 need a finer agreement gradient on a hard session, raise the sample count with
 `--samples 5` (`--samples 1` disables the ensemble and restores single-call,
 higher-variance behavior).
 
-## The resume smoke test is gated (off by default)
+## Review is mandatory while calibration matures
 
-The end-to-end resume smoke test (which actually resumes the clone and checks it
-responds) is **disabled by default** because of its token cost. Enable it with
-`--resume-smoke-test`. Without it, `/wash` still validates the clone
-structurally (prefix preserved, tail present, ordering, chain integrity,
-original unmodified, no forbidden framing) before presenting a resume command.
+Confidence is diagnostic only at this stage. Every wash requires approval,
+including `high` results. The terminal review can select a surfaced legal
+boundary and keep, drop, or edit each evidence-linked active claim. An edited
+claim becomes reviewer-owned and loses transcript-evidence attribution. Free-form
+`--hint` and `--keep` constrain analysis but do not assert contamination or
+bypass the clean-session gates. Explicit `--keep`/`--avoid` values are also
+rendered as user-owned constraints and remain editable during review.
+
+## The resume smoke test is explicit (off by default)
+
+The end-to-end resume smoke test actually runs a tool-free, non-persistent
+`claude --resume` canary and checks the outer session id plus an exact copy of
+the corrective user message immediately preceding the probe. It is **disabled by
+default** because it makes a real model call and consumes usage from the
+configured account or provider. Enable it with `--resume-smoke-test`. The local
+`claude` command must already be authenticated, but an Anthropic API key is not
+specifically required. Claude Code can only load a UUID-named session from its
+project session directory, so Wash publishes and retracts a distinct disposable
+canary clone first. The reviewed target filename remains absent until that
+canary passes. Without the canary,
+`/wash` still validates JSON syntax, native record types, session identity,
+prefix bytes, removed-tail hashes, graph/leaf reachability, ordered one-to-one
+tool pairs, manifest hashes, append-only source integrity, and active-context
+framing before publication.
+
+## Publication is staged, but the vendor loader remains the final authority
+
+The candidate JSONL and manifest files remain in private staging directories
+until independent checks pass. The session JSONL contains only recognized native
+records and ends on the corrective user turn; provenance is external. The final
+session filename, JSON manifest, and Markdown manifest are each published with a
+same-filesystem atomic rename. Those separate renames are not one cross-directory
+atomic transaction. Wash-owned lineage trusts only an integrity-bound `.ready`
+marker renamed after both manifest files exist. The optional loader canary is
+briefly visible under a disposable UUID in the vendor session directory; it and
+its temporary backup are retracted before the reviewed target is published.
+
+Temporary source snapshots are removed on every pipeline exit. Backups are not
+published until candidate validation passes, and clone retraction also retracts
+the corresponding backup. Sensitive files use owner-only permissions. This
+substantially narrows failure exposure, but it does not turn the private Claude
+Code schema into a supported public API. Use `wash-session doctor` and, for
+higher assurance, `--resume-smoke-test` after Claude Code upgrades.
+
+## Calibration evidence is still growing
+
+The checked-in evaluation corpus and reducer define logical-turn onset ranges,
+clean false positives/negatives, separate early/late error, asymmetric loss,
+unsupported-claim rate, reviewer change rate, resume success, cost, and latency.
+The checked-in fixtures are regression labels, not a held-out real-session
+accuracy claim. Beta readiness still requires a private held-out corpus and real
+resume results across every supported Claude Code version.
 
 ## Known limitation: backup and manifest paths are resolved relative to the working directory
 
@@ -100,6 +162,12 @@ which makes tests hermetic, but it still defaults to `process.cwd()`, so this
 behavior is unchanged for normal invocations.) **Run the helper from the
 repository root** so the relative default output directory (`.claude/washes/`)
 lands correctly. If you invoke `wash-session` from a subdirectory, the backup and
-manifest may be written to an unexpected location. Passing an absolute
-`--output-dir` pins the manifest location regardless of the working directory
-(the backup path always follows the working directory).
+manifest may be written to an unexpected location. `--output-dir` may select
+another child directory of the working directory; Wash refuses outside paths
+because it cannot establish repository ignore hygiene for them. The selected
+directory and the backup directory are added to `.gitignore` before staging.
+Auto-discovery reads
+clone lineage only from integrity-bound `.ready` markers in the default
+`<cwd>/.claude/washes/` manifest directory; when
+using a custom output directory, select a prior clone explicitly with `--input`
+if needed.

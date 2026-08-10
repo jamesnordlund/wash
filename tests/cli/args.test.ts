@@ -10,7 +10,7 @@ describe("parseArgs", () => {
     expect(o.outputDir).toBe(".claude/washes");
     expect(o.tokenCap).toBe(800);
     expect(o.dryRun).toBe(false);
-    expect(o.review).toBe(false);
+    expect(o.review).toBe(true);
     expect(o.force).toBe(false);
   });
 
@@ -61,23 +61,13 @@ describe("parseArgs", () => {
     expect(o.hints.free).toBe("the plugin registry path was bad");
   });
 
-  it("collects each deferred flag as a non-error no-op", () => {
-    const o = parseArgs([
-      "--rewrite-happy-path",
-      "--distill-prefix",
-      "--distill-all",
-      "--compress-prefix",
-      "--preserve-user-turns",
-      "--provider", "openai",
-    ]);
-    expect(o.deferredFlags).toEqual([
-      "--rewrite-happy-path",
-      "--distill-prefix",
-      "--distill-all",
-      "--compress-prefix",
-      "--preserve-user-turns",
-      "--provider",
-    ]);
+  it("rejects formerly advertised no-op flags", () => {
+    for (const flag of [
+      "--rewrite-happy-path", "--distill-prefix", "--distill-all",
+      "--compress-prefix", "--preserve-user-turns", "--provider",
+    ]) {
+      expect(() => parseArgs([flag])).toThrow(UsageError);
+    }
   });
 
   it("throws UsageError on an unknown flag", () => {

@@ -9,7 +9,9 @@ import type { BoundaryCandidate } from "../analyzer/index.js";
  * corroboration, margin, and hint agreement — not just the loudest signal.
  */
 
-// cut >= this fraction of records => cap at medium + force review (unless --aggressive)
+// cut >= this fraction of conversational impact => cap at medium + force review
+// (unless --aggressive). Impact is the maximum of logical-turn, user-turn, and
+// estimated-token removal fractions; raw record count is audit-only.
 export const REMOVAL_FRACTION_FORCE_REVIEW = 0.6;
 // above this fraction, confidence can never reach "high"
 export const REMOVAL_FRACTION_HIGH_CAP = 0.35;
@@ -38,6 +40,13 @@ export interface CalibrationInput {
   hints: Hints;
   hintRegionIndex: number | null;
   aggressiveExplicit: boolean;
+  removalImpact?: {
+    logicalTurnFraction: number;
+    userTurnFraction: number;
+    tokenFraction: number;
+  };
+  /** Logical-turn distance between the selected boundary and matched hint. */
+  hintDistance?: number | null;
   /**
    * Model self-consistency agreementFraction (0–1). ADDITIVE, optional: absent for
    * the heuristic path, which leaves the ladder byte-for-byte unchanged.
@@ -55,6 +64,7 @@ export interface CalibrationResult {
    * recomputing. Deterministic (index arithmetic only).
    */
   removalFraction: number;
+  consequenceFraction: number;
 }
 
 /** Map a candidate's raw confidence label to a normalized strength in [0,1]. */
@@ -78,6 +88,12 @@ function candidateStrength(c: BoundaryCandidate): number {
 /** Distinct-signal corroboration for the chosen region; defaults to 1 when absent. */
 function candidateSupport(c: BoundaryCandidate | null): number {
   if (c === null) return 1;
+  if (
+    typeof c.distinctSignalClasses === "number" &&
+    c.distinctSignalClasses > 0
+  ) {
+    return c.distinctSignalClasses;
+  }
   return typeof c.support === "number" && c.support > 0 ? c.support : 1;
 }
 
@@ -102,7 +118,15 @@ export function calibrateConfidence(input: CalibrationInput): CalibrationResult 
   const removedRecords = effectiveEnd - (input.preserveThroughIndex + 1);
   const removalFraction =
     total > 0 ? Math.max(0, removedRecords) / total : 0;
-  const removalStr = removalFraction.toFixed(2);
+  const impactFractions = input.removalImpact;
+  const consequenceFraction = impactFractions
+    ? Math.max(
+        impactFractions.logicalTurnFraction,
+        impactFractions.userTurnFraction,
+        impactFractions.tokenFraction,
+      )
+    : removalFraction;
+  const removalStr = consequenceFraction.toFixed(2);
 
   const chosen = input.chosen;
   const chosenStrength = chosen !== null ? candidateStrength(chosen) : 0;
@@ -113,10 +137,12 @@ export function calibrateConfidence(input: CalibrationInput): CalibrationResult 
   const margin = chosenStrength - runnerUp;
   const corroboration = candidateSupport(chosen);
 
-  const hintAgreement =
-    input.hintRegionIndex !== null &&
-    Math.abs(input.preserveThroughIndex - input.hintRegionIndex) <=
-      HINT_AGREEMENT_RECORDS;
+  const hintAgreement = input.hintRegionIndex !== null && (
+    input.hintDistance !== undefined && input.hintDistance !== null
+      ? input.hintDistance <= HINT_AGREEMENT_RECORDS
+      : Math.abs(input.preserveThroughIndex - input.hintRegionIndex) <=
+        HINT_AGREEMENT_RECORDS
+  );
 
   let forceReview = false;
   let removalForcesMedium = false;
@@ -125,22 +151,22 @@ export function calibrateConfidence(input: CalibrationInput): CalibrationResult 
   let label: Confidence = chosen !== null ? baseLabel(chosenStrength) : "low";
 
   // Step 2: removalFraction gate (dominant term).
-  if (removalFraction >= REMOVAL_FRACTION_FORCE_REVIEW) {
+  if (consequenceFraction >= REMOVAL_FRACTION_FORCE_REVIEW) {
     if (input.aggressiveExplicit) {
       reasons.push(
-        `removalFraction=${removalStr} ≥ ${REMOVAL_FRACTION_FORCE_REVIEW}: large cut, but --aggressive was passed; force-review override honored`,
+        `removalImpact=${removalStr} ≥ ${REMOVAL_FRACTION_FORCE_REVIEW}: large conversational cut, but --aggressive was passed; force-review override honored`,
       );
     } else {
       forceReview = true;
       removalForcesMedium = true;
       reasons.push(
-        `removalFraction=${removalStr} ≥ ${REMOVAL_FRACTION_FORCE_REVIEW}: large cut forces review`,
+        `removalImpact=${removalStr} ≥ ${REMOVAL_FRACTION_FORCE_REVIEW}: large conversational cut forces review`,
       );
     }
-  } else if (removalFraction >= REMOVAL_FRACTION_HIGH_CAP) {
+  } else if (consequenceFraction >= REMOVAL_FRACTION_HIGH_CAP) {
     removalForcesMedium = true;
     reasons.push(
-      `removalFraction=${removalStr} ≥ ${REMOVAL_FRACTION_HIGH_CAP}: high withheld`,
+      `removalImpact=${removalStr} ≥ ${REMOVAL_FRACTION_HIGH_CAP}: high withheld`,
     );
   }
 
@@ -186,7 +212,7 @@ export function calibrateConfidence(input: CalibrationInput): CalibrationResult 
     hintAgreement &&
     margin >= MARGIN_STRONG &&
     corroboration >= CORROBORATION_HIGH &&
-    removalFraction < REMOVAL_FRACTION_HIGH_CAP
+    consequenceFraction < REMOVAL_FRACTION_HIGH_CAP
   ) {
     label = "high";
     reasons.push(
@@ -212,5 +238,11 @@ export function calibrateConfidence(input: CalibrationInput): CalibrationResult 
     );
   }
 
-  return { confidence: label, forceReview, reasons, removalFraction };
+  return {
+    confidence: label,
+    forceReview,
+    reasons,
+    removalFraction,
+    consequenceFraction,
+  };
 }

@@ -12,6 +12,7 @@ export interface SessionSource {
   kind: "jsonl" | "export" | "stdin";
   originalPath: string | null;
   snapshotPath: string;
+  snapshotRoot?: string;
   encodedCwd: string | null;
 }
 
@@ -23,12 +24,25 @@ export interface CloneRequest {
   newSessionId: string;
 }
 
-export interface CloneResult {
+export interface StagedCloneResult {
+  /** Private candidate used by validation; never a resumable session path. */
+  candidatePath: string;
+  /** Final resumable path, which must not exist until `publish` succeeds. */
   clonePath: string;
   newSessionId: string;
+  /** Planned final backup path. It does not exist until publish succeeds. */
   backupPath: string;
+  /** Immutable bytes used to create the backup after candidate validation. */
+  sourceSnapshotPath?: string;
   degraded: boolean;
+  stagingDir: string;
+  expectedLeafUuid: string;
 }
+
+export type CloneResult = Omit<
+  StagedCloneResult,
+  "candidatePath" | "stagingDir" | "sourceSnapshotPath"
+>;
 
 export interface CloneWriterDeps {
   uuid: UuidGen;
@@ -39,7 +53,10 @@ export interface CloneWriterDeps {
 
 export interface CloneWriter {
   readonly kind: "jsonl" | "fork-session" | "continuation-fallback";
-  write(req: CloneRequest, deps: CloneWriterDeps): Promise<CloneResult>;
+  stage(req: CloneRequest, deps: CloneWriterDeps): Promise<StagedCloneResult>;
+  publish(staged: StagedCloneResult, deps: CloneWriterDeps): Promise<CloneResult>;
+  discard(staged: StagedCloneResult, deps: CloneWriterDeps): Promise<void>;
+  retract(published: CloneResult, deps: CloneWriterDeps): Promise<void>;
 }
 
 /**
@@ -54,3 +71,9 @@ export function selectCloneWriter(opts: WashOptions): CloneWriter {
 
 export { JsonlCloneWriter } from "./jsonl-writer.js";
 export { ContinuationFallbackWriter, ForkSessionAdapter } from "./fallback.js";
+export {
+  CLAUDE_SESSION_ADAPTER,
+  isTestedClaudeVersion,
+  recognizeClaudeSession,
+  type AdapterRecognition,
+} from "./adapter.js";

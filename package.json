@@ -1,15 +1,38 @@
 {
   "name": "wash-session",
-  "version": "0.1.0",
-  "description": "Prefix-preserving Claude Code session surgery (/wash).",
+  "version": "0.1.1",
+  "description": "Experimental pre-alpha prefix-preserving Claude Code session surgery (/wash).",
+  "keywords": ["claude-code", "session", "cli"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jamesnordlund/wash.git"
+  },
+  "homepage": "https://github.com/jamesnordlund/wash#readme",
+  "bugs": {
+    "url": "https://github.com/jamesnordlund/wash/issues"
+  },
   "type": "module",
   "bin": {
     "wash-session": "dist/cli/bin.js"
   },
+  "files": [
+    "dist/",
+    "evaluation/",
+    "docs/",
+    ".claude/commands/wash.md",
+    "README.md",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    "LICENSE"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "prepack": "npm run build",
+    "pack:check": "npm pack --dry-run",
+    "smoke:installed": "node scripts/installed-smoke.mjs",
+    "canary:real": "npm run build && node scripts/real-resume-canary.mjs"
   },
   "engines": {
     "node": ">=20"

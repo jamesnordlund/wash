@@ -1,11 +1,13 @@
-import type { WashMode, Logger } from "../core/index.js";
-import type { AnalyzerProposal } from "../analyzer/index.js";
+import { createHash } from "node:crypto";
+import type { WashMode, Hints, Logger } from "../core/index.js";
+import type { AnalyzerProposal, ClassifiedItem } from "../analyzer/index.js";
 import type { BoundaryDecision } from "../boundary-detector/index.js";
 import type { ReconciliationClause } from "../disk-reconciliation/index.js";
+import type { ParsedTranscript } from "../transcript-model/index.js";
+import { redactTailText } from "./redact.js";
 import {
   DEFAULT_LIMITS,
   TIGHT_LIMITS,
-  ASSISTANT_ACKNOWLEDGMENT,
   renderOpenTemplate,
   renderClosedTemplate,
   resolveAutoMode,
@@ -30,11 +32,113 @@ export interface ReplacementTail {
   recordsWritten: number;
   tokenEstimate: number;
   mode: WashMode;
+  claims: EvidenceBackedClaim[];
+}
+
+export type TailClaimKind =
+  | "verified-fact"
+  | "failed-path"
+  | "canonical-direction"
+  | "user-constraint";
+
+export interface EvidenceBackedClaim {
+  id: string;
+  kind: TailClaimKind;
+  text: string;
+  origin: "transcript" | "user-hint" | "reviewer";
+  evidence: { recordIndex: number; sourceRecordSha256: string }[];
+}
+
+export interface TailClaimEdit {
+  claimId: string;
+  /** null removes the claim; a string replaces it as reviewer-owned text. */
+  text: string | null;
 }
 
 export interface TailDeps {
   logger: Logger;
   tokenCap: number;
+  transcript?: ParsedTranscript;
+  hints?: Hints;
+}
+
+function hashText(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function claim(
+  kind: TailClaimKind,
+  text: string,
+  recordIndices: number[],
+  transcript: ParsedTranscript | undefined,
+): EvidenceBackedClaim | null {
+  if (!transcript || recordIndices.length === 0) return null;
+  const evidence = [...new Set(recordIndices)].flatMap((recordIndex) => {
+    const record = transcript.records[recordIndex];
+    return record
+      ? [{ recordIndex, sourceRecordSha256: hashText(record.raw) }]
+      : [];
+  });
+  const clean = redactTailText(text);
+  if (
+    evidence.length !== new Set(recordIndices).size ||
+    clean.length === 0 ||
+    !lintForbiddenPhrases(clean).ok ||
+    !lintTruthfulPhrasing(clean).ok
+  ) return null;
+  return {
+    id: `${kind}-${hashText(`${kind}\0${clean}\0${evidence.map((e) => e.recordIndex).join(",")}`).slice(0, 12)}`,
+    kind,
+    text: clean,
+    origin: "transcript",
+    evidence,
+  };
+}
+
+function evidenceLinkedProposal(
+  proposal: AnalyzerProposal,
+  transcript: ParsedTranscript | undefined,
+): { proposal: AnalyzerProposal; claims: EvidenceBackedClaim[] } {
+  const claims: EvidenceBackedClaim[] = [];
+  const backedItems = (
+    kind: TailClaimKind,
+    items: ClassifiedItem[],
+  ): ClassifiedItem[] => items.flatMap((item) => {
+    const backed = claim(kind, item.text, [item.recordIndex], transcript);
+    if (!backed) return [];
+    claims.push(backed);
+    return [{ ...item, text: backed.text }];
+  });
+
+  const verifiedFacts = backedItems("verified-fact", proposal.verifiedFacts);
+  const failedHypotheses = backedItems("failed-path", proposal.failedHypotheses);
+  const failedTexts = new Set(failedHypotheses.map((item) => item.text));
+  const resolutionRecords = proposal.resolutionEvidence.recordIndices ?? [];
+  const canonicalEvidence = proposal.resolutionEvidence.evidence.flatMap((text) => {
+    const backed = claim("canonical-direction", text, resolutionRecords, transcript);
+    if (!backed) return [];
+    claims.push(backed);
+    return [backed.text];
+  });
+
+  return {
+    proposal: {
+      ...proposal,
+      verifiedFacts,
+      failedHypotheses,
+      // Free-floating model constraints are not active claims. They survive only
+      // when identical to a transcript-linked failed hypothesis.
+      negativeConstraints: proposal.negativeConstraints
+        .map(redactTailText)
+        .filter((text) => failedTexts.has(text)),
+      resolutionEvidence: {
+        ...proposal.resolutionEvidence,
+        resolved: proposal.resolutionEvidence.resolved && canonicalEvidence.length > 0,
+        evidence: canonicalEvidence,
+      },
+    },
+    claims,
+  };
 }
 
 function evidenceBacked(proposal: AnalyzerProposal): boolean {
@@ -44,15 +148,46 @@ function evidenceBacked(proposal: AnalyzerProposal): boolean {
   );
 }
 
+function userHintClaims(hints: Hints | undefined): EvidenceBackedClaim[] {
+  if (!hints) return [];
+  const candidates = [
+    hints.keep ? `Preserve: ${hints.keep}` : null,
+    hints.avoid ? `Exclude: ${hints.avoid}` : null,
+  ];
+  return candidates.flatMap((candidate) => {
+    if (!candidate) return [];
+    const clean = redactTailText(candidate);
+    if (
+      clean.length === 0 ||
+      !lintForbiddenPhrases(clean).ok ||
+      !lintTruthfulPhrasing(clean).ok
+    ) return [];
+    return [{
+      id: `user-constraint-${hashText(clean).slice(0, 12)}`,
+      kind: "user-constraint" as const,
+      text: clean,
+      origin: "user-hint" as const,
+      evidence: [],
+    }];
+  });
+}
+
 function render(
   resolvedMode: Exclude<WashMode, "auto">,
   proposal: AnalyzerProposal,
   reconciliation: ReconciliationClause,
   limits: SectionLimits,
+  constraints: string[],
 ): string {
   return resolvedMode === "closed"
-    ? renderClosedTemplate(proposal, reconciliation, limits, evidenceBacked(proposal))
-    : renderOpenTemplate(proposal, reconciliation, limits);
+    ? renderClosedTemplate(
+        proposal,
+        reconciliation,
+        limits,
+        evidenceBacked(proposal),
+        constraints,
+      )
+    : renderOpenTemplate(proposal, reconciliation, limits, constraints);
 }
 
 /**
@@ -70,9 +205,19 @@ export function generateTail(
   mode: WashMode,
   deps: TailDeps,
 ): ReplacementTail {
-  const resolvedMode = mode === "auto" ? resolveAutoMode(proposal) : mode;
+  const linked = evidenceLinkedProposal(proposal, deps.transcript);
+  const hintClaims = userHintClaims(deps.hints);
+  const userConstraints = hintClaims.map((item) => item.text);
+  const supportedProposal = linked.proposal;
+  const resolvedMode = mode === "auto" ? resolveAutoMode(supportedProposal) : mode;
 
-  let userMessage = render(resolvedMode, proposal, reconciliation, DEFAULT_LIMITS);
+  let userMessage = render(
+    resolvedMode,
+    supportedProposal,
+    reconciliation,
+    DEFAULT_LIMITS,
+    userConstraints,
+  );
 
   // Forbidden-phrase gate: regenerate (rendering re-filters items), then RE-LINT.
   // Item-sourced phrases are dropped by `cleanItems`, but a forbidden phrase may
@@ -83,7 +228,13 @@ export function generateTail(
     deps.logger.warn(
       "replacement-tail: forbidden phrase detected; regenerating with filtered items",
     );
-    userMessage = render(resolvedMode, proposal, reconciliation, DEFAULT_LIMITS);
+    userMessage = render(
+      resolvedMode,
+      supportedProposal,
+      reconciliation,
+      DEFAULT_LIMITS,
+      userConstraints,
+    );
     const relint = lintForbiddenPhrases(userMessage);
     if (!relint.ok) {
       throw new Error(
@@ -108,21 +259,83 @@ export function generateTail(
     deps.logger.warn(
       `replacement-tail: over token cap (${estimateTokens(userMessage)} > ${deps.tokenCap}); regenerating`,
     );
-    userMessage = render(resolvedMode, proposal, reconciliation, TIGHT_LIMITS);
+    userMessage = render(
+      resolvedMode,
+      supportedProposal,
+      reconciliation,
+      TIGHT_LIMITS,
+      userConstraints,
+    );
     if (estimateTokens(userMessage) > deps.tokenCap) {
       userMessage = hardCap(reconciliation, userMessage, deps.tokenCap);
     }
   }
 
-  const assistantMessage = ASSISTANT_ACKNOWLEDGMENT;
-
   return {
     syntheticUserMessage: userMessage,
-    syntheticAssistantMessage: assistantMessage,
-    recordsWritten: 2,
+    // End on the real corrective user turn. A fabricated assistant
+    // acknowledgment is not part of the native conversation and would become
+    // an invented resume leaf.
+    syntheticAssistantMessage: null,
+    recordsWritten: 1,
     tokenEstimate: estimateTokens(userMessage),
     mode: resolvedMode,
+    claims: [...linked.claims, ...hintClaims]
+      .filter((item) => userMessage.includes(item.text)),
   };
+}
+
+/** Apply explicit reviewer edits without pretending edited prose came from the transcript. */
+export function applyTailReview(
+  tail: ReplacementTail,
+  edits: TailClaimEdit[],
+  tokenCap: number,
+): ReplacementTail {
+  let body = tail.syntheticUserMessage;
+  let claims = [...tail.claims];
+  for (const edit of edits) {
+    const existing = claims.find((claim) => claim.id === edit.claimId);
+    if (!existing) throw new Error(`unknown review claim: ${edit.claimId}`);
+    if (edit.text === null) {
+      body = body.replace(`- ${existing.text}`, "");
+      claims = claims.filter((claim) => claim.id !== existing.id);
+      continue;
+    }
+    const clean = redactTailText(edit.text);
+    if (
+      clean.length === 0 ||
+      !lintForbiddenPhrases(clean).ok ||
+      !lintTruthfulPhrasing(clean).ok
+    ) {
+      throw new Error(`review edit for ${edit.claimId} is empty or unsafe`);
+    }
+    body = body.replace(existing.text, clean);
+    claims = claims.map((claim) => claim.id === existing.id
+      ? {
+          ...claim,
+          id: `reviewer-${hashText(`${claim.kind}\0${clean}`).slice(0, 12)}`,
+          text: clean,
+          origin: "reviewer" as const,
+          evidence: [],
+        }
+      : claim);
+  }
+  body = body
+    .split("\n\n")
+    .filter((block) => {
+      if (!/^(I know the following path does not work|Do not spend more time on|Do not revisit|I know the following facts are relevant|Use this as the canonical direction|User-owned constraints):/.test(block)) {
+        return true;
+      }
+      return /\n-\s+\S/.test(block);
+    })
+    .join("\n\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  const tokenEstimate = estimateTokens(body);
+  if (tokenEstimate > tokenCap) {
+    throw new Error(`reviewed replacement tail exceeds token cap (${tokenEstimate} > ${tokenCap})`);
+  }
+  return { ...tail, syntheticUserMessage: body, tokenEstimate, claims };
 }
 
 /**

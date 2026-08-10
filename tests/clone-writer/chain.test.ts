@@ -21,7 +21,7 @@ describe("rewriteSessionId — byte-exact single-field rewrite", () => {
 });
 
 describe("chainSyntheticRecords — parent chain integrity", () => {
-  it("chains user->assistant->last-prompt with fresh sequential UUIDs", () => {
+  it("chains one native corrective user turn with a fresh UUID", () => {
     const transcript = parseJsonl(loadFixture("crlf-utf8.jsonl"), parserDeps);
     const result = chainSyntheticRecords(
       transcript,
@@ -37,16 +37,10 @@ describe("chainSyntheticRecords — parent chain integrity", () => {
     expect(firstSynthetic.parentUuid).toBe(transcript.records[1].uuid);
     expect(firstSynthetic.uuid).toBe("u-0");
 
-    // Assistant chains to the user.
-    const asst = JSON.parse(result.synthetic[1].raw);
-    expect(asst.parentUuid).toBe("u-0");
-    expect(asst.uuid).toBe("u-1");
-
-    // Fresh last-prompt points at the final synthetic uuid.
-    const lastPrompt = JSON.parse(result.synthetic[2].raw);
-    expect(lastPrompt.type).toBe("last-prompt");
-    expect(lastPrompt.leafUuid).toBe("u-1");
-    expect(result.finalLeafUuid).toBe("u-1");
+    expect(result.synthetic).toHaveLength(1);
+    expect(firstSynthetic.type).toBe("user");
+    expect(firstSynthetic.version).toBe("2.1.220");
+    expect(result.finalLeafUuid).toBe("u-0");
 
     // Every synthetic record carries the new sessionId.
     for (const s of result.synthetic) {

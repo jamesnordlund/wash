@@ -1,7 +1,8 @@
-import { readFile, readdir, stat, mkdtemp, copyFile } from "node:fs/promises";
+import { readFile, readdir, stat, mkdtemp, copyFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
 import { createInterface } from "node:readline";
+import { createHash } from "node:crypto";
 import type { Clock, Logger } from "../core/index.js";
 import { WashAbort } from "../core/index.js";
 import { encodeCwd, resolveProjectSessionDir } from "./encode.js";
@@ -12,6 +13,8 @@ export interface SessionSource {
   kind: SourceKind;
   originalPath: string | null;
   snapshotPath: string;
+  /** Private temporary directory owned by this source and removed by the pipeline. */
+  snapshotRoot: string;
   encodedCwd: string | null;
 }
 
@@ -49,19 +52,47 @@ interface Candidate {
   mtimeMs: number;
 }
 
-/**
- * A JSONL file is a wash OUTPUT (a clone) — and therefore excluded from
- * `--input auto` discovery — only when it carries the precise provenance marker
- * every clone embeds. A session that merely discusses washing, or that once ran
- * `/wash`, is a legitimate future wash target and is NOT excluded. Both
- * substrings must be present, so prose that quotes
- * `"washClone":true` without the `wash-provenance` type is not misclassified.
- */
-function isWashClone(content: string): boolean {
-  return (
-    content.includes('"type":"wash-provenance"') &&
-    content.includes('"washClone":true')
-  );
+/** Clone lineage is external to the vendor JSONL and keyed by clone session id. */
+async function publishedCloneIds(cwd: string): Promise<Set<string>> {
+  const ids = new Set<string>();
+  const dir = join(cwd, ".claude", "washes");
+  let entries: string[];
+  try {
+    entries = await readdir(dir);
+  } catch {
+    return ids;
+  }
+  for (const entry of entries) {
+    if (!entry.endsWith("-wash.ready")) continue;
+    try {
+      const ready = JSON.parse(await readFile(join(dir, entry), "utf8")) as {
+        manifest?: unknown;
+        manifest_sha256?: unknown;
+        clone_session_id?: unknown;
+      };
+      if (
+        typeof ready.manifest !== "string" ||
+        !ready.manifest.endsWith("-wash.json") ||
+        typeof ready.manifest_sha256 !== "string" ||
+        typeof ready.clone_session_id !== "string"
+      ) {
+        continue;
+      }
+      const manifestText = await readFile(join(dir, ready.manifest), "utf8");
+      if (
+        createHash("sha256").update(manifestText).digest("hex") !==
+        ready.manifest_sha256
+      ) continue;
+      const manifest = JSON.parse(manifestText) as {
+        whitewashed_session?: { session_id?: unknown };
+      };
+      const id = manifest.whitewashed_session?.session_id;
+      if (typeof id === "string" && id === ready.clone_session_id) ids.add(id);
+    } catch {
+      // A malformed/partial manifest is not trusted as lineage evidence.
+    }
+  }
+  return ids;
 }
 
 function firstUserMessageExcerpt(content: string): string {
@@ -79,7 +110,10 @@ function firstUserMessageExcerpt(content: string): string {
   }
 }
 
-async function listCandidateSessions(dir: string): Promise<Candidate[]> {
+async function listCandidateSessions(
+  dir: string,
+  excludedSessionIds: Set<string>,
+): Promise<Candidate[]> {
   let entries: string[];
   try {
     entries = await readdir(dir);
@@ -89,6 +123,7 @@ async function listCandidateSessions(dir: string): Promise<Candidate[]> {
   const candidates: Candidate[] = [];
   for (const entry of entries) {
     if (!entry.endsWith(".jsonl")) continue;
+    if (excludedSessionIds.has(entry.slice(0, -".jsonl".length))) continue;
     const path = join(dir, entry);
     let content: string;
     try {
@@ -96,7 +131,6 @@ async function listCandidateSessions(dir: string): Promise<Candidate[]> {
     } catch {
       continue;
     }
-    if (isWashClone(content)) continue;
     const info = await stat(path);
     candidates.push({ path, mtimeMs: info.mtimeMs });
   }
@@ -153,7 +187,10 @@ async function resolveAuto(deps: DiscoveryDeps): Promise<string> {
     }
   }
 
-  const candidates = await listCandidateSessions(dir);
+  const candidates = await listCandidateSessions(
+    dir,
+    await publishedCloneIds(deps.cwd),
+  );
   if (candidates.length === 0) {
     throw new WashAbort(
       "no-clone-possible",
@@ -185,11 +222,21 @@ async function resolveAuto(deps: DiscoveryDeps): Promise<string> {
 export async function snapshotCopy(
   path: string,
   _deps: DiscoveryDeps,
-): Promise<string> {
+): Promise<{ snapshotPath: string; snapshotRoot: string }> {
   const dir = await mkdtemp(join(tmpdir(), "wash-snap-"));
   const snapshotPath = join(dir, basename(path));
-  await copyFile(path, snapshotPath);
-  return snapshotPath;
+  try {
+    await copyFile(path, snapshotPath);
+    return { snapshotPath, snapshotRoot: dir };
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/** Release the immutable source snapshot on every pipeline exit path. */
+export async function disposeSource(source: SessionSource): Promise<void> {
+  await rm(source.snapshotRoot, { recursive: true, force: true });
 }
 
 export async function discoverSource(opts: {
@@ -200,11 +247,12 @@ export async function discoverSource(opts: {
   const originalPath =
     input === "auto" ? await resolveAuto(deps) : input;
   deps.logger.info(`session-discovery: source = ${originalPath}`);
-  const snapshotPath = await snapshotCopy(originalPath, deps);
+  const { snapshotPath, snapshotRoot } = await snapshotCopy(originalPath, deps);
   return {
     kind: "jsonl",
     originalPath,
     snapshotPath,
+    snapshotRoot,
     encodedCwd: encodeCwd(deps.cwd),
   };
 }

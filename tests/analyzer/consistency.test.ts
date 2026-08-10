@@ -18,8 +18,21 @@ import { loadFixture, silentLogger } from "../fixtures/load.js";
 const parserDeps = { logger: silentLogger };
 
 function inputFor(fixture: string, samples: number): AnalyzerInput {
+  const base = loadFixture(fixture).trimEnd().split("\n");
+  for (let i = base.length; i < 180; i++) {
+    base.push(JSON.stringify({
+      type: "user",
+      uuid: `pad-${i}`,
+      parentUuid: null,
+      sessionId: "padded-session",
+      version: "2.1.220",
+      userType: "external",
+      isSidechain: false,
+      message: { role: "user", content: `padding record ${i}` },
+    }));
+  }
   return {
-    transcript: parseJsonl(loadFixture(fixture), parserDeps),
+    transcript: parseJsonl(base.join("\n") + "\n", parserDeps),
     mode: "auto",
     hints: {},
     repoState: {
@@ -46,7 +59,6 @@ function baseOptions(overrides: Partial<WashOptions> = {}): WashOptions {
     forceHeuristics: false,
     tokenCap: 800,
     resumeSmokeTest: false,
-    deferredFlags: [],
     samples: 3,
     samplesRequested: 3,
     force: false,
@@ -140,7 +152,8 @@ describe("ClaudeCliBackend.analyze — self-consistency ensemble", () => {
     const consensus = proposal.boundaryCandidates[0];
     expect(consensus.idealIndex).toBe(51); // lower-median of 50,51,52
     expect(consensus.strength).toBe(1);
-    expect(consensus.support).toBe(3);
+    expect(consensus.support).toBe(1);
+    expect(consensus.sampleVotes).toBe(3);
   });
 
   it("2-of-3 majority (worked example {33,155,156}) → agreement≈0.67, consensus at the majority median", async () => {
@@ -152,11 +165,12 @@ describe("ClaudeCliBackend.analyze — self-consistency ensemble", () => {
     expect(proposal.agreement).toBeCloseTo(2 / 3, 5);
     const consensus = proposal.boundaryCandidates[0];
     expect(consensus.idealIndex).toBe(155);
-    expect(consensus.support).toBe(2);
+    expect(consensus.support).toBe(1);
+    expect(consensus.sampleVotes).toBe(2);
     // The minority cluster {33} is carried as an additional (lower-strength) candidate.
     const minority = proposal.boundaryCandidates.slice(1);
     expect(minority.map((c) => c.idealIndex)).toEqual([33]);
-    expect(minority[0].support).toBe(1);
+    expect(minority[0].sampleVotes).toBe(1);
   });
 
   it("scattered onsets {8,33,156} → three singleton clusters → agreement≈0.33", async () => {
@@ -171,7 +185,7 @@ describe("ClaudeCliBackend.analyze — self-consistency ensemble", () => {
     expect(proposal.boundaryCandidates.slice(1).map((c) => c.idealIndex)).toEqual([33, 156]);
   });
 
-  it("drops an invalid sample and aggregates the rest (per-sample repair then drop)", async () => {
+  it("counts an invalid sample against all-requested consensus", async () => {
     // Sample 1: valid. Sample 2: invalid, invalid (repair fails) -> dropped.
     // Sample 3: valid. validSamples = 2, both onsets tight -> agreement = 1.
     const runner = queuedRunner([
@@ -183,19 +197,40 @@ describe("ClaudeCliBackend.analyze — self-consistency ensemble", () => {
     const backend = new ClaudeCliBackend({ runClaudeProcess: runner, logger: silentLogger });
     const proposal = await backend.analyze(inputFor("user-correction.jsonl", 3));
 
-    expect(proposal.sampleCount).toBe(2);
-    expect(proposal.agreement).toBe(1);
+    expect(proposal.sampleCount).toBe(3);
+    expect(proposal.agreement).toBeCloseTo(2 / 3, 5);
+    expect(proposal.sampling?.invalidSamples).toBe(1);
+    expect(proposal.sampling?.schemaValidSamples).toBe(2);
     expect(proposal.boundaryCandidates[0].idealIndex).toBe(50); // lower-median of 50,51
   });
 
-  it("all samples invalid → heuristic fallback (no agreement field)", async () => {
+  it("counts a schema-valid clean sample against onset consensus", async () => {
+    const clean = JSON.stringify({
+      boundaryCandidates: [],
+      verifiedFacts: [],
+      openQuestions: [],
+      negativeConstraints: [],
+      resolutionEvidence: { resolved: false, evidence: [] },
+      relevantFiles: [],
+    });
+    const runner = queuedRunner([envelope(50), clean, envelope(51)]);
+    const backend = new ClaudeCliBackend({ runClaudeProcess: runner, logger: silentLogger });
+    const proposal = await backend.analyze(inputFor("user-correction.jsonl", 3));
+    expect(proposal.agreement).toBeCloseTo(2 / 3, 5);
+    expect(proposal.sampling?.cleanSamples).toBe(1);
+    expect(proposal.sampling?.onsetSamples).toBe(2);
+    expect(proposal.sampling?.consensusFractionOfValid).toBeCloseTo(2 / 3, 5);
+  });
+
+  it("all samples invalid → heuristic fallback with zero-agreement diagnostics", async () => {
     const runner = vi.fn<RunClaudeProcess>(async () => ok("garbage {{{"));
     const backend = new ClaudeCliBackend({ runClaudeProcess: runner, logger: silentLogger });
     const proposal = await backend.analyze(inputFor("user-correction.jsonl", 3));
 
     // 3 samples × (attempt + repair) = 6 runner calls, then heuristic fallback.
     expect(runner).toHaveBeenCalledTimes(6);
-    expect(proposal.agreement).toBeUndefined();
+    expect(proposal.agreement).toBe(0);
+    expect(proposal.sampling?.invalidSamples).toBe(3);
     const heuristic = await new HeuristicBackend().analyze(inputFor("user-correction.jsonl", 3));
     expect(proposal.boundaryCandidates).toEqual(heuristic.boundaryCandidates);
   });
@@ -205,7 +240,11 @@ describe("ClaudeCliBackend.analyze — self-consistency ensemble", () => {
     const backend = new ClaudeCliBackend({ runClaudeProcess: runner, logger: silentLogger });
     await backend.analyze(inputFor("user-correction.jsonl", 3));
     for (const call of (runner as ReturnType<typeof vi.fn>).mock.calls) {
-      expect(call[0]).toEqual(["-p", "--output-format", "json"]);
+      expect(call[0]).toEqual(expect.arrayContaining([
+        "--safe-mode", "-p", "--tools", "", "--strict-mcp-config",
+        "--disable-slash-commands", "--no-session-persistence", "--no-chrome",
+        "--json-schema",
+      ]));
     }
   });
 });

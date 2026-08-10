@@ -16,6 +16,14 @@ function writerDeps(cwd: string) {
   return { uuid: seqUuidGen(), clock: fixedClock(), logger: silentLogger, cwd };
 }
 
+async function writeClone(
+  req: Parameters<typeof JsonlCloneWriter.stage>[0],
+  deps: Parameters<typeof JsonlCloneWriter.stage>[1],
+) {
+  const staged = await JsonlCloneWriter.stage(req, deps);
+  return JsonlCloneWriter.publish(staged, deps);
+}
+
 /**
  * Produce a real clone + a manifest stub, returning the ValidationContext pieces.
  * The writer's backup lands under the injected `cwd` so the test stays hermetic
@@ -31,7 +39,7 @@ async function buildClone(
   const staged = await stageSource(fixture, sessionId);
   const transcript = parseJsonl(loadFixture(fixture), parserDeps);
   const hashBefore = await hashFile(staged.source.originalPath!);
-  const result = await JsonlCloneWriter.write(
+  const result = await writeClone(
     {
       transcript,
       preserveThroughIndex,
@@ -43,7 +51,25 @@ async function buildClone(
   );
 
   const manifestPath = join(staged.dir, "2026-07-07T21-14-33Z-wash.json");
-  await writeFile(manifestPath, JSON.stringify({ version: "0.1" }), "utf8");
+  await writeFile(manifestPath, JSON.stringify({
+    version: "0.3",
+    replacement_tail: { claim_ids: tail(tailOverride).claims.map((claim) => claim.id) },
+    evidence_backed_claims: tail(tailOverride).claims.map((claim) => ({
+      id: claim.id,
+      kind: claim.kind,
+      text: claim.text,
+      origin: claim.origin,
+      evidence: claim.evidence.map((evidence) => ({
+        record_index: evidence.recordIndex,
+        source_record_sha256: evidence.sourceRecordSha256,
+      })),
+    })),
+    artifact_integrity: {
+      algorithm: "sha256",
+      source_snapshot_sha256: await hashFile(staged.source.snapshotPath),
+      clone_sha256: await hashFile(result.clonePath),
+    },
+  }), "utf8");
 
   const removedIndices: number[] = [];
   for (let i = preserveThroughIndex + 1; i < transcript.records.length; i++) {
@@ -56,6 +82,9 @@ async function buildClone(
     originalPath: staged.source.originalPath,
     hashBefore,
     manifestPath,
+    sourceSnapshotPath: staged.source.snapshotPath,
+    expectedSessionId: result.newSessionId,
+    expectedLeafUuid: result.expectedLeafUuid,
     preserveThroughIndex,
     removedIndices,
     tail: tail(tailOverride),
@@ -88,17 +117,24 @@ describe("validateClone (Tests 13, 20)", () => {
       removedIndices: b.removedIndices,
       tail: b.tail,
       manifestPath: b.manifestPath,
+      sourceSnapshotPath: b.sourceSnapshotPath,
+      expectedSessionId: b.expectedSessionId,
+      expectedLeafUuid: b.expectedLeafUuid,
     });
 
     expect(report.ok).toBe(true);
-    // The clone carries the provenance marker and it does not trip any check.
+    // Provenance is external; the vendor JSONL contains native records only.
     const cloneText = await readFile(b.clonePath, "utf8");
-    expect(cloneText).toContain('"type":"wash-provenance"');
-    expect(cloneText).toContain('"washClone":true');
+    expect(cloneText).not.toContain("wash-provenance");
+    expect(cloneText).not.toContain("washClone");
     const ids = report.checks.map((c) => c.id).sort();
     expect(ids).toEqual(
       [
         "clone-exists",
+        "claim-provenance",
+        "effective-leaf",
+        "jsonl-syntax",
+        "manifest-integrity",
         "manifest-written",
         "no-forbidden-framing",
         "ordering",
@@ -106,6 +142,8 @@ describe("validateClone (Tests 13, 20)", () => {
         "prefix-preserved",
         "removed-tail-absent",
         "replacement-present",
+        "schema-known",
+        "session-identity",
         "tool-pair-consistency",
       ].sort(),
     );
@@ -124,13 +162,16 @@ describe("validateClone (Tests 13, 20)", () => {
       removedIndices: b.removedIndices,
       tail: b.tail,
       manifestPath: b.manifestPath,
+      sourceSnapshotPath: b.sourceSnapshotPath,
+      expectedSessionId: b.expectedSessionId,
+      expectedLeafUuid: b.expectedLeafUuid,
     });
 
     const orig = report.checks.find((c) => c.id === "original-unmodified")!;
     expect(orig.ok).toBe(true);
   });
 
-  it("original-unmodified FAILS if the original file was mutated during the wash", async () => {
+  it("accepts a concurrent append when the immutable snapshot remains an exact prefix", async () => {
     const b = await buildClone(cwd, "crlf-utf8.jsonl", "sess-cr", 1);
     cleanupDir = b.staged.dir;
 
@@ -144,8 +185,33 @@ describe("validateClone (Tests 13, 20)", () => {
       removedIndices: b.removedIndices,
       tail: b.tail,
       manifestPath: b.manifestPath,
+      sourceSnapshotPath: b.sourceSnapshotPath,
+      expectedSessionId: b.expectedSessionId,
+      expectedLeafUuid: b.expectedLeafUuid,
     });
 
+    expect(report.ok).toBe(true);
+    expect(report.checks.find((c) => c.id === "original-unmodified")!.detail).toMatch(/append/i);
+  });
+
+  it("fails source integrity on a non-append mutation", async () => {
+    const b = await buildClone(cwd, "crlf-utf8.jsonl", "sess-cr", 1);
+    cleanupDir = b.staged.dir;
+    const original = await readFile(b.originalPath!, "utf8");
+    await writeFile(b.originalPath!, original.replace("Café", "Cafe"), "utf8");
+
+    const report = await validateClone({
+      clonePath: b.clonePath,
+      originalPath: b.originalPath,
+      originalHashBefore: b.hashBefore,
+      preserveThroughIndex: b.preserveThroughIndex,
+      removedIndices: b.removedIndices,
+      tail: b.tail,
+      manifestPath: b.manifestPath,
+      sourceSnapshotPath: b.sourceSnapshotPath,
+      expectedSessionId: b.expectedSessionId,
+      expectedLeafUuid: b.expectedLeafUuid,
+    });
     expect(report.ok).toBe(false);
     expect(report.checks.find((c) => c.id === "original-unmodified")!.ok).toBe(false);
   });
@@ -164,6 +230,9 @@ describe("validateClone (Tests 13, 20)", () => {
       removedIndices: b.removedIndices,
       tail: b.tail,
       manifestPath: b.manifestPath,
+      sourceSnapshotPath: b.sourceSnapshotPath,
+      expectedSessionId: b.expectedSessionId,
+      expectedLeafUuid: b.expectedLeafUuid,
     });
 
     expect(report.ok).toBe(false);
@@ -187,6 +256,9 @@ describe("validateClone (Tests 13, 20)", () => {
       removedIndices: b.removedIndices,
       tail: b.tail,
       manifestPath: b.manifestPath,
+      sourceSnapshotPath: b.sourceSnapshotPath,
+      expectedSessionId: b.expectedSessionId,
+      expectedLeafUuid: b.expectedLeafUuid,
     });
 
     expect(report.ok).toBe(false);
@@ -210,8 +282,55 @@ describe("validateClone (Tests 13, 20)", () => {
     expect(report.checks.find((c) => c.id === "manifest-written")!.ok).toBe(false);
   });
 
-  it("resumeSmokeTest is gated OFF by default and returns false without spawning", async () => {
-    delete process.env.WASH_ENABLE_RESUME_SMOKE_TEST;
-    await expect(resumeSmokeTest("any-session")).resolves.toBe(false);
+  it("resumeSmokeTest validates a real-loader response through an injected process", async () => {
+    await expect(resumeSmokeTest("any-session", "expected corrective tail", {
+      cwd,
+      runProcess: async (args) => {
+        expect(args).toContain("--resume");
+        expect(args).toContain("--no-session-persistence");
+        expect(args).toContain("--tools");
+        return {
+          stdout: JSON.stringify({
+            session_id: "any-session",
+            result: JSON.stringify({
+              loaded: true,
+              prior_user_message: "expected corrective tail",
+            }),
+          }),
+          stderr: "",
+          code: 0,
+        };
+      },
+    })).resolves.toBe(true);
+  });
+
+  it("resumeSmokeTest rejects fallback sessions and responses not bound to the corrective tail", async () => {
+    const runProcess = async () => ({
+      stdout: JSON.stringify({
+        session_id: "different-session",
+        result: JSON.stringify({
+          loaded: true,
+          prior_user_message: "different tail",
+        }),
+      }),
+      stderr: "",
+      code: 0,
+    });
+    await expect(resumeSmokeTest("expected-session", "expected tail", {
+      cwd,
+      runProcess,
+    })).resolves.toBe(false);
+
+    await expect(resumeSmokeTest("expected-session", "expected tail", {
+      cwd,
+      runProcess: async () => ({
+        stdout: JSON.stringify({
+          session_id: "expected-session",
+          result: JSON.stringify({ loaded: true, prior_user_message: "wrong tail" }),
+        }),
+        stderr: "",
+        code: 0,
+      }),
+    })).resolves.toBe(false);
   });
 });

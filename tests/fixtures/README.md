@@ -10,12 +10,12 @@ fixture is a copy of a real session; all content is invented.
 | `user-correction.jsonl` | An assistant over-reach followed by an explicit user correction ("No, that's wrong…"). Feeds boundary-after-correction. |
 | `repeated-failed-loop.jsonl` | Two `tool_result` records reporting the same build error → ≥2 tool pairs, a repeated failed loop. |
 | `resolved-with-evidence.jsonl` | Tests pass + user confirmation → resolution evidence (auto/closed mode). Also a no-heuristic-signal session for the clean-session PRE-gate. |
-| `clean-trivial-removal.jsonl` | A strong early user reset ("scrap that and start over from scratch") survives the min-prefix guard so the PRE-gate passes, but ~22 valid records mean a late consensus onset removes <5% → clean-session POST-gate. |
+| `clean-trivial-removal.jsonl` | A strong early user reset survives the min-prefix guard, but 52 records / 26 user turns make a one-turn late consensus cut less than 5% conversational impact. |
 | `recovered-early-blip.jsonl` | An early user correction followed by a passing test + user confirmation and sustained productive work → the early signal recovered, so latest-safe onset placement anchors no boundary. |
 | `late-sustained-degradation.jsonl` | An early correction that recovers, then a genuinely later sustained failure cluster (repeated failed loop + apology) → onset anchors at the START of the latest cluster, not the early blip. |
 | `unresolved.jsonl` | Investigation with no resolution → open mode. |
 | `sidechain.jsonl` | A `Task` tool spawns an `isSidechain:true` span → non-empty `sidechainSpans`. |
-| `unknown-type-in-prefix.jsonl` | An unknown record `type` early (untouched prefix) → tolerated, retained, classified `unknown`. |
+| `unknown-type-in-prefix.jsonl` | An unknown record `type` early → parser retains/classifies it; the publication adapter later abstains. |
 | `unknown-type-in-modified-region.jsonl` | An unknown record `type` after the contamination onset (would land in the modified region) → drives the unknown-in-modified-region abort check. |
 | `post-contamination-compaction.jsonl` | A `compact_boundary` record after a user correction → `compactionIndices` non-empty. |
 | `wash-invocation-tail.jsonl` | A `/wash` user command + `local_command` system record at the tail → `washInvocationIndex` set, everything from it excluded. |
