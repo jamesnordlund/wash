@@ -219,7 +219,9 @@ runs, but any non-append mutation aborts publication; source integrity is checke
 again immediately before the rename. Temporary snapshots are deleted on every
 exit. Backups are created only after candidate validation and are retracted with
 a failed clone. Sensitive candidates, backups, manifests, and error reports are
-written with owner-only permissions.
+created with owner-only POSIX modes where the platform supports them. Windows
+uses inherited ACLs instead of these POSIX mode bits, so keep the project and
+Claude session directories restricted to your Windows account.
 
 ### The manifest
 

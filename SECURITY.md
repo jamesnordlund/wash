@@ -19,9 +19,11 @@ schema, graph, tool-pair, claim-provenance, source-integrity, and manifest-integ
 The source session is never intentionally modified. Provenance is stored in an
 external manifest rather than inserted into Claude Code's private JSONL format.
 Temporary snapshots are disposed on every exit. Backups are created only after
-validation, retracted with failed clones, and sensitive artifacts use owner-only
-permissions. Wash adds `.claude/washes/` and any selected in-project manifest
-directory to `.gitignore` before writing them; outside output paths are refused.
+validation, retracted with failed clones, and sensitive artifacts request
+owner-only POSIX modes where supported. Windows instead applies inherited ACLs;
+use account-restricted project and Claude session directories there. Wash adds
+`.claude/washes/` and any selected in-project manifest directory to `.gitignore`
+before writing them; outside output paths are refused.
 
 Because Claude Code's session schema is private and version-dependent, session
 surgery remains experimental. Review is mandatory for every boundary. Wash

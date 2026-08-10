@@ -139,10 +139,13 @@ its temporary backup are retracted before the reviewed target is published.
 
 Temporary source snapshots are removed on every pipeline exit. Backups are not
 published until candidate validation passes, and clone retraction also retracts
-the corresponding backup. Sensitive files use owner-only permissions. This
-substantially narrows failure exposure, but it does not turn the private Claude
-Code schema into a supported public API. Use `wash-session doctor` and, for
-higher assurance, `--resume-smoke-test` after Claude Code upgrades.
+the corresponding backup. Sensitive files request owner-only POSIX modes where
+supported. Windows does not represent effective access with these POSIX mode
+bits; files and directories inherit Windows ACLs, so the project and Claude
+session directories must be restricted to the current account. This substantially
+narrows failure exposure, but it does not turn the private Claude Code schema
+into a supported public API. Use `wash-session doctor` and, for higher assurance,
+`--resume-smoke-test` after Claude Code upgrades.
 
 ## Calibration evidence is still growing
 

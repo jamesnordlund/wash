@@ -17,6 +17,17 @@ function captureStdout() {
   return { lines, restore: () => spy.mockRestore() };
 }
 
+async function expectPrivateFile(path: string): Promise<void> {
+  const info = await stat(path);
+  expect(info.isFile()).toBe(true);
+  // Windows reports inherited ACL-backed access rather than the POSIX mode
+  // requested by writeFile. Exact 0600 enforcement is therefore testable only
+  // on POSIX; existence remains asserted on every supported platform.
+  if (process.platform !== "win32") {
+    expect(info.mode & 0o777).toBe(0o600);
+  }
+}
+
 describe("run pipeline end-to-end (happy path)", () => {
   it("writes a clone + manifest, validates, and prints the resume command on stdout", async () => {
     const { originalPath, cleanup: cleanIn } = await stageInput("user-correction.jsonl");
@@ -47,9 +58,9 @@ describe("run pipeline end-to-end (happy path)", () => {
     const backups = await readdir(join(washesDir, "backups"));
     expect(backups.length).toBe(1);
     const backupPath = join(washesDir, "backups", backups[0]);
-    expect((await stat(backupPath)).mode & 0o777).toBe(0o600);
-    expect((await stat(join(washesDir, entries.find((e) => e.endsWith("-wash.json"))!))).mode & 0o777).toBe(0o600);
-    expect((await stat(join(originalPath, "..", "u-0.jsonl"))).mode & 0o777).toBe(0o600);
+    await expectPrivateFile(backupPath);
+    await expectPrivateFile(join(washesDir, entries.find((e) => e.endsWith("-wash.json"))!));
+    await expectPrivateFile(join(originalPath, "..", "u-0.jsonl"));
     expect(await readFile(originalPath, "utf8")).toContain("sess-uc");
 
     await cleanIn();
