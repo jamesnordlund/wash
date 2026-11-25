@@ -8,9 +8,7 @@ export function fixedClock(iso = "2026-07-07T21:14:33.000Z"): Clock {
   return { now: () => d };
 }
 
-export function manifestContext(
-  overrides: Partial<ManifestContext> = {},
-): ManifestContext {
+export function manifestContext(overrides: Partial<ManifestContext> = {}): ManifestContext {
   const base: ManifestContext = {
     mode: "auto",
     source: {
@@ -49,18 +47,19 @@ export function manifestContext(
     },
     tail: {
       syntheticUserMessage: "I have already ruled out the state-machine rewrite.",
-      syntheticAssistantMessage:
-        "Understood. I will treat the ruled-out paths as constraints.",
+      syntheticAssistantMessage: "Understood. I will treat the ruled-out paths as constraints.",
       recordsWritten: 2,
       tokenEstimate: 42,
       mode: "open",
-      claims: [{
-        id: "failed-path-example",
-        kind: "failed-path",
-        text: "state-machine rewrite",
-        origin: "transcript",
-        evidence: [{ recordIndex: 6, sourceRecordSha256: "a".repeat(64) }],
-      }],
+      claims: [
+        {
+          id: "failed-path-example",
+          kind: "failed-path",
+          text: "state-machine rewrite",
+          origin: "transcript",
+          evidence: [{ recordIndex: 6, sourceRecordSha256: "a".repeat(64) }],
+        },
+      ],
     },
     proposal: {
       verifiedFacts: [

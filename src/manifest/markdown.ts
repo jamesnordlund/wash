@@ -14,15 +14,9 @@ export function renderMarkdown(m: WashManifest): string {
   parts.push(`# Wash Manifest (v${m.version})\n`);
   parts.push(`- created_at: ${m.created_at}`);
   parts.push(`- mode: ${m.mode}`);
-  parts.push(
-    `- source_session: ${m.source_session.type} ${m.source_session.path ?? "(stdin)"}`,
-  );
-  parts.push(
-    `- whitewashed_session: ${m.whitewashed_session.session_id ?? "(none)"}`,
-  );
-  parts.push(
-    `- resume_command: ${m.whitewashed_session.resume_command ?? "(none)"}\n`,
-  );
+  parts.push(`- source_session: ${m.source_session.type} ${m.source_session.path ?? "(stdin)"}`);
+  parts.push(`- whitewashed_session: ${m.whitewashed_session.session_id ?? "(none)"}`);
+  parts.push(`- resume_command: ${m.whitewashed_session.resume_command ?? "(none)"}\n`);
 
   parts.push(
     section(
@@ -38,15 +32,15 @@ export function renderMarkdown(m: WashManifest): string {
   );
 
   parts.push(section("Verified facts", bullets(m.verified_facts.map((f) => f.claim))));
-  parts.push(section(
-    "Evidence-backed active claims",
-    bullets(m.evidence_backed_claims.map((claim) =>
-      `${claim.id} [${claim.origin}] ${claim.text}`,
-    )),
-  ));
   parts.push(
-    section("Failed paths to avoid", bullets(m.failed_paths_to_avoid.map((p) => p.path))),
+    section(
+      "Evidence-backed active claims",
+      bullets(
+        m.evidence_backed_claims.map((claim) => `${claim.id} [${claim.origin}] ${claim.text}`),
+      ),
+    ),
   );
+  parts.push(section("Failed paths to avoid", bullets(m.failed_paths_to_avoid.map((p) => p.path))));
   parts.push(section("Open questions", bullets(m.open_questions)));
   parts.push(section("Relevant files", bullets(m.relevant_files)));
   parts.push(
@@ -56,10 +50,7 @@ export function renderMarkdown(m: WashManifest): string {
     ),
   );
   parts.push(
-    section(
-      "Replacement tail (synthetic user message)",
-      m.replacement_tail.synthetic_user_message,
-    ),
+    section("Replacement tail (synthetic user message)", m.replacement_tail.synthetic_user_message),
   );
 
   return parts.join("\n") + "\n";

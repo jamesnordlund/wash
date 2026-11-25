@@ -61,22 +61,14 @@ describe("selectOnset — min-prefix guard", () => {
   });
 
   it("rescues an early onset with an explicit start-over/all-wrong reset", () => {
-    expect(
-      selectOnset(
-        [sig(5, "user-correction", "high", { strongReset: true })],
-        100,
-      ),
-    ).toBe(5);
+    expect(selectOnset([sig(5, "user-correction", "high", { strongReset: true })], 100)).toBe(5);
   });
 
   it("rescues an early onset with >= STRONG_EARLY_SUPPORT distinct high-weight signals", () => {
     // Two distinct high-weight kinds within the density window rescue the guard,
     // and the changepoint anchors at the START of that early cluster.
     const onset = selectOnset(
-      [
-        sig(5, "user-correction", "high"),
-        sig(7, "repeated-failed-loop", "high"),
-      ],
+      [sig(5, "user-correction", "high"), sig(7, "repeated-failed-loop", "high")],
       100,
     );
     expect(onset).toBe(5);
@@ -85,10 +77,7 @@ describe("selectOnset — min-prefix guard", () => {
   it("does NOT rescue an early onset with two signals of the SAME kind", () => {
     // Same kind counts once => below STRONG_EARLY_SUPPORT => never a legal cut.
     expect(
-      selectOnset(
-        [sig(5, "user-correction", "high"), sig(7, "user-correction", "high")],
-        100,
-      ),
+      selectOnset([sig(5, "user-correction", "high"), sig(7, "user-correction", "high")], 100),
     ).toBeNull();
   });
 });
@@ -184,9 +173,7 @@ describe("HeuristicBackend — density-changepoint onset placement", () => {
     const input = inputFor("recovered-early-blip.jsonl");
     // The early user-correction is below the prefix cutoff and uncorroborated;
     // every legal cut above it has an empty suffix => no changepoint.
-    expect(
-      detectSignals(input.transcript).some((s) => s.kind === "user-correction"),
-    ).toBe(true);
+    expect(detectSignals(input.transcript).some((s) => s.kind === "user-correction")).toBe(true);
     const proposal = await new HeuristicBackend().analyze(input);
     expect(proposal.boundaryCandidates).toEqual([]);
   });
@@ -225,9 +212,7 @@ describe("HeuristicBackend — density-changepoint onset placement", () => {
     // user-correction.jsonl: user-correction + unrequested-redesign at the same
     // early region. n=4, so the prefix cutoff (0.6) leaves index 1 legal and the
     // two-kind suffix passes the after-mass floor.
-    const proposal = await new HeuristicBackend().analyze(
-      inputFor("user-correction.jsonl"),
-    );
+    const proposal = await new HeuristicBackend().analyze(inputFor("user-correction.jsonl"));
     expect(proposal.boundaryCandidates.some((c) => c.idealIndex === 1)).toBe(true);
   });
 });

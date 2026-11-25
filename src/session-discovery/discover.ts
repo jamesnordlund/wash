@@ -79,10 +79,8 @@ async function publishedCloneIds(cwd: string): Promise<Set<string>> {
         continue;
       }
       const manifestText = await readFile(join(dir, ready.manifest), "utf8");
-      if (
-        createHash("sha256").update(manifestText).digest("hex") !==
-        ready.manifest_sha256
-      ) continue;
+      if (createHash("sha256").update(manifestText).digest("hex") !== ready.manifest_sha256)
+        continue;
       const manifest = JSON.parse(manifestText) as {
         whitewashed_session?: { session_id?: unknown };
       };
@@ -125,42 +123,35 @@ async function listCandidateSessions(
     if (!entry.endsWith(".jsonl")) continue;
     if (excludedSessionIds.has(entry.slice(0, -".jsonl".length))) continue;
     const path = join(dir, entry);
-    let content: string;
+    let info;
     try {
-      content = await readFile(path, "utf8");
+      info = await stat(path);
     } catch {
       continue;
     }
-    const info = await stat(path);
     candidates.push({ path, mtimeMs: info.mtimeMs });
   }
   return candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
 }
 
-async function askForSelection(
-  candidates: Candidate[],
-  logger: Logger,
-): Promise<string> {
+async function askForSelection(candidates: Candidate[], logger: Logger): Promise<string> {
   const rl = createInterface({ input: process.stdin, output: process.stderr });
   for (let i = 0; i < candidates.length; i++) {
-    const { path, mtimeMs } = candidates[i];
+    const candidate = candidates[i];
+    if (!candidate) continue;
+    const { path, mtimeMs } = candidate;
     const excerpt = firstUserMessageExcerpt(await readFile(path, "utf8"));
-    logger.info(
-      `  [${i}] ${basename(path)}  (${new Date(mtimeMs).toISOString()})  "${excerpt}"`,
-    );
+    logger.info(`  [${i}] ${basename(path)}  (${new Date(mtimeMs).toISOString()})  "${excerpt}"`);
   }
   const answer = await new Promise<string>((resolve) => {
     rl.question("Select a session index: ", (a) => resolve(a.trim()));
   });
   rl.close();
-  const idx = Number.parseInt(answer, 10);
-  if (Number.isNaN(idx) || idx < 0 || idx >= candidates.length) {
-    throw new WashAbort(
-      "ambiguous-discovery-noninteractive-declined",
-      "no valid session selected",
-    );
+  const idx = /^\d+$/.test(answer) ? Number(answer) : Number.NaN;
+  if (!Number.isSafeInteger(idx) || idx < 0 || idx >= candidates.length) {
+    throw new WashAbort("ambiguous-discovery-noninteractive-declined", "no valid session selected");
   }
-  return candidates[idx].path;
+  return candidates[idx]!.path;
 }
 
 async function resolveAuto(deps: DiscoveryDeps): Promise<string> {
@@ -187,21 +178,16 @@ async function resolveAuto(deps: DiscoveryDeps): Promise<string> {
     }
   }
 
-  const candidates = await listCandidateSessions(
-    dir,
-    await publishedCloneIds(deps.cwd),
-  );
+  const candidates = await listCandidateSessions(dir, await publishedCloneIds(deps.cwd));
   if (candidates.length === 0) {
-    throw new WashAbort(
-      "no-clone-possible",
-      `no session JSONL found in ${dir}`,
-    );
+    throw new WashAbort("no-clone-possible", `no session JSONL found in ${dir}`);
   }
   if (candidates.length === 1) {
-    return candidates[0].path;
+    return candidates[0]!.path;
   }
 
-  const [newest, second] = candidates;
+  const newest = candidates[0]!;
+  const second = candidates[1]!;
   const ambiguous = newest.mtimeMs - second.mtimeMs < AMBIGUITY_WINDOW_MS;
   if (ambiguous && deps.interactive) {
     return askForSelection(candidates, deps.logger);
@@ -244,8 +230,7 @@ export async function discoverSource(opts: {
   deps: DiscoveryDeps;
 }): Promise<SessionSource> {
   const { input, deps } = opts;
-  const originalPath =
-    input === "auto" ? await resolveAuto(deps) : input;
+  const originalPath = input === "auto" ? await resolveAuto(deps) : input;
   deps.logger.info(`session-discovery: source = ${originalPath}`);
   const { snapshotPath, snapshotRoot } = await snapshotCopy(originalPath, deps);
   return {

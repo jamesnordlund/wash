@@ -1,30 +1,14 @@
 import { createHash } from "node:crypto";
-import type { WashMode, Hints, Logger } from "../core/index.js";
-import type { AnalyzerProposal, ClassifiedItem } from "../analyzer/index.js";
-import type { BoundaryDecision } from "../boundary-detector/index.js";
+import { redactSecrets, WashAbort, type WashMode, type Hints } from "../core/index.js";
+import type { AnalyzerProposal } from "../analyzer/index.js";
 import type { ReconciliationClause } from "../disk-reconciliation/index.js";
-import type { ParsedTranscript } from "../transcript-model/index.js";
+import type { ParsedTranscript, TranscriptRecord } from "../transcript-model/index.js";
 import { redactTailText } from "./redact.js";
-import {
-  DEFAULT_LIMITS,
-  TIGHT_LIMITS,
-  renderOpenTemplate,
-  renderClosedTemplate,
-  resolveAutoMode,
-  type SectionLimits,
-} from "./templates.js";
-import {
-  FORBIDDEN_ACTIVE_PHRASES,
-  lintForbiddenPhrases,
-  lintTruthfulPhrasing,
-} from "./lints.js";
+import { renderDraft, supportedDirection, type TailDraft } from "./templates.js";
+import { lintForbiddenPhrases, lintTruthfulPhrasing } from "./lints.js";
 import { estimateTokens } from "./tokens.js";
 
-export {
-  FORBIDDEN_ACTIVE_PHRASES,
-  lintForbiddenPhrases,
-  lintTruthfulPhrasing,
-} from "./lints.js";
+export { FORBIDDEN_ACTIVE_PHRASES, lintForbiddenPhrases, lintTruthfulPhrasing } from "./lints.js";
 
 export interface ReplacementTail {
   syntheticUserMessage: string;
@@ -36,10 +20,7 @@ export interface ReplacementTail {
 }
 
 export type TailClaimKind =
-  | "verified-fact"
-  | "failed-path"
-  | "canonical-direction"
-  | "user-constraint";
+  "verified-fact" | "failed-path" | "canonical-direction" | "user-constraint";
 
 export interface EvidenceBackedClaim {
   id: string;
@@ -56,7 +37,6 @@ export interface TailClaimEdit {
 }
 
 export interface TailDeps {
-  logger: Logger;
   tokenCap: number;
   transcript?: ParsedTranscript;
   hints?: Hints;
@@ -66,321 +46,261 @@ function hashText(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-function claim(
-  kind: TailClaimKind,
-  text: string,
-  recordIndices: number[],
-  transcript: ParsedTranscript | undefined,
-): EvidenceBackedClaim | null {
-  if (!transcript || recordIndices.length === 0) return null;
-  const evidence = [...new Set(recordIndices)].flatMap((recordIndex) => {
-    const record = transcript.records[recordIndex];
-    return record
-      ? [{ recordIndex, sourceRecordSha256: hashText(record.raw) }]
-      : [];
-  });
-  const clean = redactTailText(text);
-  if (
-    evidence.length !== new Set(recordIndices).size ||
-    clean.length === 0 ||
-    !lintForbiddenPhrases(clean).ok ||
-    !lintTruthfulPhrasing(clean).ok
-  ) return null;
-  return {
-    id: `${kind}-${hashText(`${kind}\0${clean}\0${evidence.map((e) => e.recordIndex).join(",")}`).slice(0, 12)}`,
-    kind,
-    text: clean,
-    origin: "transcript",
-    evidence,
-  };
+function safeItem(text: string): boolean {
+  return text.length > 0 && lintForbiddenPhrases(text).ok && lintTruthfulPhrasing(text).ok;
 }
 
-function evidenceLinkedProposal(
-  proposal: AnalyzerProposal,
+function cleanItem(text: string): string {
+  return redactTailText(text.replace(/[\r\u2028\u2029]/g, "\n"));
+}
+
+function confirmsDirection(record: TranscriptRecord, direction: string): boolean {
+  if (
+    record.type !== "user" ||
+    record.isMeta ||
+    record.isSidechain ||
+    record.isCompaction ||
+    record.isSlashCommandActivity ||
+    record.toolResultIds.length
+  )
+    return false;
+  const message = (record.parsed as { message?: { role?: unknown; content?: unknown } } | null)
+    ?.message;
+  if (message?.role !== "user") return false;
+  const { content } = message;
+  const text =
+    Array.isArray(content) && content.length === 1 && content[0]?.type === "text"
+      ? content[0].text
+      : content;
+  if (typeof text !== "string" || /[\r\n\u2028\u2029]/.test(text.trim())) return false;
+
+  // Require a whole, explicit confirmation. Truncated excerpts and test
+  // summaries cannot establish endorsement of an implementation direction.
+  const match = /^I confirm this is the successful direction: ([a-z].*)$/i.exec(
+    redactSecrets(text.trim()),
+  );
+  return (
+    match?.[1] === direction &&
+    !/[^ -~]|[?!;:]|\.(?=\s)/.test(direction) &&
+    !/\b(?:no|not|never|\w+n't|cannot|if|unless|when|until|assuming|provided|but|except|example|might|could|would)\b/i.test(
+      direction,
+    )
+  );
+}
+
+function transcriptClaims(
+  kind: TailClaimKind,
+  items: { text: string; recordIndices: number[] }[],
   transcript: ParsedTranscript | undefined,
-): { proposal: AnalyzerProposal; claims: EvidenceBackedClaim[] } {
-  const claims: EvidenceBackedClaim[] = [];
-  const backedItems = (
-    kind: TailClaimKind,
-    items: ClassifiedItem[],
-  ): ClassifiedItem[] => items.flatMap((item) => {
-    const backed = claim(kind, item.text, [item.recordIndex], transcript);
-    if (!backed) return [];
-    claims.push(backed);
-    return [{ ...item, text: backed.text }];
-  });
+): EvidenceBackedClaim[] {
+  if (!transcript) return [];
+  const byText = new Map<string, Map<number, string>>();
+  for (const item of items) {
+    const clean = cleanItem(item.text);
+    if (!safeItem(clean) || !item.recordIndices.length) continue;
+    const sources = item.recordIndices.flatMap((index) => {
+      const record = transcript.records[index];
+      return record ? [{ index, record }] : [];
+    });
+    if (sources.length !== item.recordIndices.length) continue;
 
-  const verifiedFacts = backedItems("verified-fact", proposal.verifiedFacts);
-  const failedHypotheses = backedItems("failed-path", proposal.failedHypotheses);
-  const failedTexts = new Set(failedHypotheses.map((item) => item.text));
-  const resolutionRecords = proposal.resolutionEvidence.recordIndices ?? [];
-  const canonicalEvidence = proposal.resolutionEvidence.evidence.flatMap((text) => {
-    const backed = claim("canonical-direction", text, resolutionRecords, transcript);
-    if (!backed) return [];
-    claims.push(backed);
-    return [backed.text];
-  });
+    const evidence = byText.get(clean) ?? new Map<number, string>();
+    for (const { index, record } of sources) {
+      if (kind === "canonical-direction" && !confirmsDirection(record, clean)) continue;
+      if (!evidence.has(index)) evidence.set(index, hashText(record.raw));
+    }
+    if (evidence.size > 0) byText.set(clean, evidence);
+  }
 
+  return Array.from(byText, ([text, sources]) => ({
+    id: `${kind}-${hashText(`${kind}\0${text}\0${[...sources.keys()].join(",")}`).slice(0, 12)}`,
+    kind,
+    text,
+    origin: "transcript",
+    evidence: Array.from(sources, ([recordIndex, sourceRecordSha256]) => ({
+      recordIndex,
+      sourceRecordSha256,
+    })),
+  }));
+}
+
+function userHintClaims(hints: Hints | undefined): EvidenceBackedClaim[] {
+  const candidates = [
+    hints?.keep ? `Preserve: ${hints.keep}` : "",
+    hints?.avoid ? `Exclude: ${hints.avoid}` : "",
+  ];
+  return candidates
+    .map(cleanItem)
+    .filter(safeItem)
+    .map((text) => ({
+      id: `user-constraint-${hashText(text).slice(0, 12)}`,
+      kind: "user-constraint",
+      text,
+      origin: "user-hint",
+      evidence: [],
+    }));
+}
+
+interface GeneratedTail extends ReplacementTail {
+  draft: TailDraft;
+}
+
+function abortTail(message: string): never {
+  throw new WashAbort("no-clone-possible", `replacement-tail: ${message}`);
+}
+
+function assertSafeFraming(text: string): void {
+  const { ok, hits } = lintForbiddenPhrases(text);
+  if (!ok) abortTail(`forbidden framing (${hits.join(", ")})`);
+}
+
+function renderTail(draft: TailDraft, { body, claims, mode } = renderDraft(draft)): GeneratedTail {
+  assertSafeFraming(body);
+  if (!lintTruthfulPhrasing(body).ok) abortTail("fabricated-action phrasing");
   return {
-    proposal: {
-      ...proposal,
-      verifiedFacts,
-      failedHypotheses,
-      // Free-floating model constraints are not active claims. They survive only
-      // when identical to a transcript-linked failed hypothesis.
-      negativeConstraints: proposal.negativeConstraints
-        .map(redactTailText)
-        .filter((text) => failedTexts.has(text)),
-      resolutionEvidence: {
-        ...proposal.resolutionEvidence,
-        resolved: proposal.resolutionEvidence.resolved && canonicalEvidence.length > 0,
-        evidence: canonicalEvidence,
-      },
-    },
+    draft,
+    syntheticUserMessage: body,
+    syntheticAssistantMessage: null,
+    recordsWritten: 1,
+    tokenEstimate: estimateTokens(body),
+    mode,
     claims,
   };
 }
 
-function evidenceBacked(proposal: AnalyzerProposal): boolean {
-  return (
-    proposal.resolutionEvidence.resolved &&
-    proposal.resolutionEvidence.evidence.length > 0
-  );
+function uniqueDraft(draft: TailDraft): TailDraft {
+  // Section order gives user constraints and supported directions first claim on wording.
+  const seen = new Set<string>();
+  function first(text: string): boolean {
+    if (seen.has(text)) return false;
+    seen.add(text);
+    return true;
+  }
+  return {
+    ...draft,
+    sections: draft.sections.map(({ kind, claims }) => ({
+      kind,
+      claims: (kind === "canonical-direction"
+        ? [
+            ...claims.filter(supportedDirection),
+            ...claims.filter((item) => !supportedDirection(item)),
+          ]
+        : claims
+      ).filter(({ text }) => first(text)),
+    })),
+    questions: draft.questions.filter(first),
+  };
 }
 
-function userHintClaims(hints: Hints | undefined): EvidenceBackedClaim[] {
-  if (!hints) return [];
-  const candidates = [
-    hints.keep ? `Preserve: ${hints.keep}` : null,
-    hints.avoid ? `Exclude: ${hints.avoid}` : null,
-  ];
-  return candidates.flatMap((candidate) => {
-    if (!candidate) return [];
-    const clean = redactTailText(candidate);
-    if (
-      clean.length === 0 ||
-      !lintForbiddenPhrases(clean).ok ||
-      !lintTruthfulPhrasing(clean).ok
-    ) return [];
-    return [{
-      id: `user-constraint-${hashText(clean).slice(0, 12)}`,
-      kind: "user-constraint" as const,
-      text: clean,
-      origin: "user-hint" as const,
-      evidence: [],
-    }];
-  });
-}
-
-function render(
-  resolvedMode: Exclude<WashMode, "auto">,
-  proposal: AnalyzerProposal,
-  reconciliation: ReconciliationClause,
-  limits: SectionLimits,
-  constraints: string[],
-): string {
-  return resolvedMode === "closed"
-    ? renderClosedTemplate(
-        proposal,
-        reconciliation,
-        limits,
-        evidenceBacked(proposal),
-        constraints,
-      )
-    : renderOpenTemplate(proposal, reconciliation, limits, constraints);
-}
-
-/**
- * Build the first-person replacement tail. The rendered skeleton, reconciliation
- * clause, and next-action are always clean; only analyzer-supplied items can carry
- * forbidden phrasing, and those items are filtered during rendering, so a forbidden
- * hit triggers a regeneration that drops the offending items. Over-cap tails
- * regenerate with tighter section limits then hard-truncate to the cap while
- * preserving the skeleton, the reconciliation clause, and the next-action.
- */
 export function generateTail(
-  decision: BoundaryDecision,
   proposal: AnalyzerProposal,
   reconciliation: ReconciliationClause,
   mode: WashMode,
   deps: TailDeps,
-): ReplacementTail {
-  const linked = evidenceLinkedProposal(proposal, deps.transcript);
-  const hintClaims = userHintClaims(deps.hints);
-  const userConstraints = hintClaims.map((item) => item.text);
-  const supportedProposal = linked.proposal;
-  const resolvedMode = mode === "auto" ? resolveAutoMode(supportedProposal) : mode;
-
-  let userMessage = render(
-    resolvedMode,
-    supportedProposal,
-    reconciliation,
-    DEFAULT_LIMITS,
-    userConstraints,
-  );
-
-  // Forbidden-phrase gate: regenerate (rendering re-filters items), then RE-LINT.
-  // Item-sourced phrases are dropped by `cleanItems`, but a forbidden phrase may
-  // still originate from an unfiltered source (the reconciliation clause). If the
-  // regenerated tail is still dirty we fail closed rather than ship it — the
-  // validation gate uses this same lint, so a silent emit would be a bypass.
-  if (!lintForbiddenPhrases(userMessage).ok) {
-    deps.logger.warn(
-      "replacement-tail: forbidden phrase detected; regenerating with filtered items",
+): GeneratedTail {
+  const resolution = proposal.resolutionEvidence;
+  const directions =
+    mode !== "open" && resolution.resolved
+      ? transcriptClaims(
+          "canonical-direction",
+          resolution.evidence.map((text) => ({
+            text,
+            recordIndices: resolution.recordIndices ?? [],
+          })),
+          deps.transcript,
+        )
+      : [];
+  const sections: TailDraft["sections"] = [
+    { kind: "user-constraint", claims: userHintClaims(deps.hints) },
+    { kind: "canonical-direction", claims: directions },
+  ];
+  for (const [kind, items] of [
+    ["failed-path", proposal.failedHypotheses],
+    ["verified-fact", proposal.verifiedFacts],
+  ] as const) {
+    const claims = transcriptClaims(
+      kind,
+      items.map(({ text, recordIndex }) => ({ text, recordIndices: [recordIndex] })),
+      deps.transcript,
     );
-    userMessage = render(
-      resolvedMode,
-      supportedProposal,
-      reconciliation,
-      DEFAULT_LIMITS,
-      userConstraints,
-    );
-    const relint = lintForbiddenPhrases(userMessage);
-    if (!relint.ok) {
-      throw new Error(
-        `replacement-tail: forbidden framing survived regeneration (${relint.hits.join(", ")}); refusing to emit tail`,
-      );
-    }
+    sections.push({ kind, claims });
   }
 
-  // Truthful-phrasing gate: a fabricated first-person action claim
-  // ("I ran the tests") must never ship. `cleanItems` drops such items at render
-  // time; if one survives (unfiltered skeleton/clause source), scrub the offending
-  // lines from the assembled tail so the claim cannot reach the resumed context.
-  if (!lintTruthfulPhrasing(userMessage).ok) {
-    deps.logger.warn(
-      "replacement-tail: fabricated-action phrasing detected; scrubbing offending lines",
-    );
-    userMessage = scrubFabricatedLines(userMessage);
-  }
-
-  // Token cap: regenerate tighter, then hard-truncate the skeleton-preserving body.
-  if (estimateTokens(userMessage) > deps.tokenCap) {
-    deps.logger.warn(
-      `replacement-tail: over token cap (${estimateTokens(userMessage)} > ${deps.tokenCap}); regenerating`,
-    );
-    userMessage = render(
-      resolvedMode,
-      supportedProposal,
-      reconciliation,
-      TIGHT_LIMITS,
-      userConstraints,
-    );
-    if (estimateTokens(userMessage) > deps.tokenCap) {
-      userMessage = hardCap(reconciliation, userMessage, deps.tokenCap);
-    }
-  }
-
-  return {
-    syntheticUserMessage: userMessage,
-    // End on the real corrective user turn. A fabricated assistant
-    // acknowledgment is not part of the native conversation and would become
-    // an invented resume leaf.
-    syntheticAssistantMessage: null,
-    recordsWritten: 1,
-    tokenEstimate: estimateTokens(userMessage),
-    mode: resolvedMode,
-    claims: [...linked.claims, ...hintClaims]
-      .filter((item) => userMessage.includes(item.text)),
-  };
-}
-
-/** Apply explicit reviewer edits without pretending edited prose came from the transcript. */
-export function applyTailReview(
-  tail: ReplacementTail,
-  edits: TailClaimEdit[],
-  tokenCap: number,
-): ReplacementTail {
-  let body = tail.syntheticUserMessage;
-  let claims = [...tail.claims];
-  for (const edit of edits) {
-    const existing = claims.find((claim) => claim.id === edit.claimId);
-    if (!existing) throw new Error(`unknown review claim: ${edit.claimId}`);
-    if (edit.text === null) {
-      body = body.replace(`- ${existing.text}`, "");
-      claims = claims.filter((claim) => claim.id !== existing.id);
-      continue;
-    }
-    const clean = redactTailText(edit.text);
-    if (
-      clean.length === 0 ||
-      !lintForbiddenPhrases(clean).ok ||
-      !lintTruthfulPhrasing(clean).ok
-    ) {
-      throw new Error(`review edit for ${edit.claimId} is empty or unsafe`);
-    }
-    body = body.replace(existing.text, clean);
-    claims = claims.map((claim) => claim.id === existing.id
-      ? {
-          ...claim,
-          id: `reviewer-${hashText(`${claim.kind}\0${clean}`).slice(0, 12)}`,
-          text: clean,
-          origin: "reviewer" as const,
-          evidence: [],
-        }
-      : claim);
-  }
-  body = body
-    .split("\n\n")
-    .filter((block) => {
-      if (!/^(I know the following path does not work|Do not spend more time on|Do not revisit|I know the following facts are relevant|Use this as the canonical direction|User-owned constraints):/.test(block)) {
-        return true;
-      }
-      return /\n-\s+\S/.test(block);
-    })
-    .join("\n\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-  const tokenEstimate = estimateTokens(body);
-  if (tokenEstimate > tokenCap) {
-    throw new Error(`reviewed replacement tail exceeds token cap (${tokenEstimate} > ${tokenCap})`);
-  }
-  return { ...tail, syntheticUserMessage: body, tokenEstimate, claims };
-}
-
-/**
- * Remove any line that carries a fabricated first-person action claim.
- * Operates line-by-line so a single bad bullet is dropped without
- * discarding the surrounding truthful framing.
- */
-function scrubFabricatedLines(body: string): string {
-  return body
+  // Keep reconciliation framing checks even when optional entries are trimmed.
+  assertSafeFraming(reconciliation.clauseText);
+  const safeClause = reconciliation.clauseText
     .split("\n")
     .filter((line) => lintTruthfulPhrasing(line).ok)
     .join("\n")
-    .replace(/\n{3,}/g, "\n\n")
     .trim();
-}
+  const draft = uniqueDraft({
+    mode,
+    reconciliation: safeClause || "Verify the working tree and reconcile any remaining changes.",
+    sections,
+    questions: mode === "closed" ? [] : proposal.openQuestions.map(cleanItem).filter(safeItem),
+  });
+  draft.sections = draft.sections
+    .filter(({ claims }) => claims.length > 0)
+    .map(({ kind, claims }) => ({ kind, claims: claims.slice(0, 3) }));
+  draft.questions = draft.questions.slice(0, 2);
 
-/**
- * Last-resort truncation: drop trailing list bullets until under cap, always
- * keeping the intro, the reconciliation clause, and the next-action sentence.
- */
-function hardCap(
-  reconciliation: ReconciliationClause,
-  body: string,
-  cap: number,
-): string {
-  const paragraphs = body.split("\n\n");
-  const intro = paragraphs[0] ?? "";
-  const nextAction = paragraphs.at(-1) ?? "";
-
-  // Middle blocks (facts/constraints/questions) are droppable, one bullet at a time.
-  const lines = paragraphs
-    .slice(1, -1)
-    .filter((b) => b !== reconciliation.clauseText)
-    .join("\n")
-    .split("\n");
-
-  const assemble = (middle: string): string =>
-    (middle
-      ? [intro, middle, reconciliation.clauseText, nextAction]
-      : [intro, reconciliation.clauseText, nextAction]
-    ).join("\n\n");
-
-  while (lines.length > 0 && estimateTokens(assemble(lines.join("\n"))) > cap) {
-    lines.pop();
+  // Fit whole entries from the end of the draft.
+  let fitted = renderDraft(draft);
+  if (fitted.mode === "closed") draft.questions = [];
+  let tokens = estimateTokens(fitted.body);
+  while (tokens > deps.tokenCap) {
+    const lastSection = draft.sections.at(-1);
+    if (draft.questions.length > 0) draft.questions.pop();
+    else if (lastSection && lastSection.claims.length > 1) lastSection.claims.pop();
+    else if (lastSection) draft.sections.pop();
+    else abortTail(`minimum message exceeds token cap (${tokens} > ${deps.tokenCap})`);
+    fitted = renderDraft(draft);
+    tokens = estimateTokens(fitted.body);
   }
 
-  return assemble(lines.join("\n").trim());
+  return renderTail(draft, fitted);
+}
+
+/** Apply review only to the fitted entries. IDs stay stable when wording or ownership changes. */
+export function applyTailReview(
+  tail: GeneratedTail,
+  edits: TailClaimEdit[],
+  tokenCap: number,
+): GeneratedTail {
+  const editById = new Map(edits.map(({ claimId, text }) => [claimId, text]));
+  if (editById.size !== edits.length) abortTail("duplicate review claim edit");
+  for (const claimId of editById.keys()) {
+    if (!tail.claims.some((item) => item.id === claimId)) {
+      abortTail(`unknown review claim: ${claimId}`);
+    }
+  }
+
+  const sections = tail.draft.sections.map(({ kind, claims }) => ({
+    kind,
+    claims: claims.flatMap((item): EvidenceBackedClaim[] => {
+      const edit = editById.get(item.id);
+      if (edit === undefined) return [item];
+      if (edit === null) return [];
+
+      const text = redactSecrets(edit).trim();
+      if (/[\r\n\u2028\u2029]/.test(edit) || !safeItem(text)) {
+        abortTail(`review edit for ${item.id} is empty or unsafe`);
+      }
+      return [{ ...item, text, origin: "reviewer", evidence: [] }];
+    }),
+  }));
+  const wording = [
+    ...sections.flatMap(({ claims }) => claims.map(({ text }) => text)),
+    ...tail.draft.questions,
+  ];
+  if (new Set(wording).size !== wording.length) {
+    abortTail("review leaves duplicate wording across claims or open questions");
+  }
+  const reviewed = renderTail({ ...tail.draft, sections });
+  if (reviewed.tokenEstimate > tokenCap) {
+    abortTail(
+      `reviewed replacement tail exceeds token cap (${reviewed.tokenEstimate} > ${tokenCap})`,
+    );
+  }
+  return reviewed;
 }

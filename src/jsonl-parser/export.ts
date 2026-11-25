@@ -1,7 +1,4 @@
-import type {
-  ParsedTranscript,
-  TranscriptRecord,
-} from "../transcript-model/index.js";
+import type { ParsedTranscript, TranscriptRecord } from "../transcript-model/index.js";
 import {
   buildLogicalTurns,
   buildSidechainSpans,
@@ -33,7 +30,7 @@ function splitBlocks(text: string): Block[] {
         current.text = current.text.replace(/\n+$/, "");
         blocks.push(current);
       }
-      current = { role: normalizeRole(match[1]), text: match[2] };
+      current = { role: normalizeRole(match[1] ?? "user"), text: match[2] ?? "" };
     } else if (current) {
       current.text += `\n${line}`;
     }
@@ -67,8 +64,7 @@ export function parseExportText(text: string): ParsedTranscript {
       parsed: {
         role: block.role,
         text: block.text,
-        isCorrection:
-          block.role === "user" && CORRECTION_RE.test(block.text),
+        isCorrection: block.role === "user" && CORRECTION_RE.test(block.text),
       },
     };
   });

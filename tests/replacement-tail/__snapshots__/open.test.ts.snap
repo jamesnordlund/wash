@@ -6,9 +6,6 @@ exports[`generateTail — open mode > matches the open-mode snapshot 1`] = `
 I know the following path does not work:
 - rewriting the parser as a state machine
 
-Do not spend more time on:
-- rewriting the parser as a state machine
-
 I know the following facts are relevant:
 - the CLI must run with zero runtime dependencies
 - sessions are stored as JSONL under the project dir

@@ -1,8 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-  isLegalCutPoint,
-  nearestLegalCutBefore,
-} from "../../src/transcript-model/index.js";
+import { isLegalCutPoint, nearestLegalCutBefore } from "../../src/transcript-model/index.js";
 import { rec, transcript } from "./fixtures.js";
 
 describe("isLegalCutPoint", () => {
@@ -110,10 +107,9 @@ describe("nearestLegalCutBefore", () => {
   });
 
   it("returns -1 when no legal cut exists at or before the ideal", () => {
-    const t = transcript(
-      [rec({ type: "user" }), rec({ type: "assistant" })],
-      { washInvocationIndex: 0 },
-    );
+    const t = transcript([rec({ type: "user" }), rec({ type: "assistant" })], {
+      washInvocationIndex: 0,
+    });
     expect(nearestLegalCutBefore(t, 1)).toBe(-1);
   });
 });

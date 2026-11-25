@@ -1,10 +1,16 @@
 # Security policy
 
+## Supported versions
+
+Only the current `main` branch and the most recent tagged release receive security fixes. This pre-alpha project does not promise backports. Affected users should update or stop using Wash until a fix is available.
+
 ## Reporting
 
 Please report suspected vulnerabilities privately through GitHub Security
 Advisories for this repository. Do not attach private Claude Code transcripts,
 credentials, model output, or unredacted Wash manifests to a public issue.
+
+Include a synthetic reproduction, affected Wash/Node/Claude Code versions, and impact when possible. You should receive an acknowledgement within 7 days and a status update within 14 days. These are response targets, not a service-level agreement. Please allow time for a coordinated fix before public disclosure.
 
 ## Data and trust boundaries
 

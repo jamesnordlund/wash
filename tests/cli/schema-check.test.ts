@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { existsSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { run } from "../../src/cli/index.js";
 import { stageInput, tempCwd, baseDeps } from "./helpers.js";
@@ -31,9 +31,11 @@ describe("modifiedRegionSchemaCheck (unit)", () => {
 
 describe("timing: unknown record in modified region aborts before any write", () => {
   it("aborts (exit 3) AFTER tail generation but BEFORE any write; nothing written", async () => {
-    const { dir, originalPath, cleanup: cleanIn } = await stageInput(
-      "unknown-type-in-modified-region.jsonl",
-    );
+    const {
+      dir,
+      originalPath,
+      cleanup: cleanIn,
+    } = await stageInput("unknown-type-in-modified-region.jsonl");
     const { cwd, cleanup: cleanCwd } = await tempCwd();
     // Onset at index 2 → remove_from = 2, so the unknown at index 3 is modified.
     const deps = baseDeps(cwd, {
@@ -48,7 +50,9 @@ describe("timing: unknown record in modified region aborts before any write", ()
     // clone in the project dir, and no `.claude/washes` tree (manifest/backup/
     // gitignore) under the cwd.
     expect(deps.lines.some((l) => l.includes("boundary-detector"))).toBe(true);
-    expect(deps.lines.some((l) => l.startsWith("clone-writer") || l.startsWith("manifest"))).toBe(false);
+    expect(deps.lines.some((l) => l.startsWith("clone-writer") || l.startsWith("manifest"))).toBe(
+      false,
+    );
     expect(existsSync(join(cwd, ".claude"))).toBe(false);
     const projectEntries = await readdir(join(dir, "project"));
     expect(projectEntries).toEqual(["sess.jsonl"]);
@@ -58,9 +62,7 @@ describe("timing: unknown record in modified region aborts before any write", ()
   });
 
   it("companion: the adapter abstains when an unknown type would be copied into the prefix", async () => {
-    const { originalPath, cleanup: cleanIn } = await stageInput(
-      "unknown-type-in-prefix.jsonl",
-    );
+    const { originalPath, cleanup: cleanIn } = await stageInput("unknown-type-in-prefix.jsonl");
     const { cwd, cleanup: cleanCwd } = await tempCwd();
     // Onset at index 3 → remove_from = 3; the unknown at index 1 stays in the prefix.
     const deps = baseDeps(cwd, {

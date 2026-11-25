@@ -1,40 +1,24 @@
 import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdir, readFile, readdir, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { readFile, readdir, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { systemClock, systemUuidGen, stderrLogger, WashAbort, UsageError } from "../core/index.js";
-import {
-  parseArgs,
-  printHelp,
-  MAX_SAMPLES,
-  VERSION,
-  wantsHelp,
-  wantsVersion,
-} from "./args.js";
-import {
-  runPipeline,
-  type ReviewResponse,
-  type RunDeps,
-} from "./pipeline.js";
-import type { BoundaryDecision } from "../boundary-detector/index.js";
-import type { ReplacementTail, TailClaimEdit } from "../replacement-tail/index.js";
-import { ensureGitignore } from "./gitignore.js";
-import {
-  normalizeSessionId,
-  resolveProjectSessionDir,
-} from "../session-discovery/index.js";
+import { parseArgs, printHelp, MAX_SAMPLES, VERSION, wantsHelp, wantsVersion } from "./args.js";
+import { runPipeline, type RunDeps } from "./pipeline.js";
+import type { TailClaimEdit } from "../replacement-tail/index.js";
+import { normalizeSessionId, resolveProjectSessionDir } from "../session-discovery/index.js";
 import { parseJsonl } from "../jsonl-parser/index.js";
 import {
   CLAUDE_SESSION_ADAPTER,
   isTestedClaudeVersion,
   recognizeClaudeSession,
 } from "../clone-writer/index.js";
+import { resolveProjectRoot } from "../project-root/index.js";
 
 export type { WashOptions } from "../core/index.js";
 export { parseArgs } from "./args.js";
-export type { ReviewResponse, RunDeps } from "./pipeline.js";
+export type { ReviewSelection, RunDeps } from "./pipeline.js";
 
 const EXIT_ABORT = 3;
 const EXIT_USAGE = 4;
@@ -50,28 +34,42 @@ function pathHasClaude(): boolean {
   }
 }
 
-function confirmReview(): Promise<boolean> {
-  const rl = createInterface({ input: process.stdin, output: process.stderr });
-  return new Promise((resolve) => {
-    rl.question("Write the whitewashed session? [y/N] ", (answer) => {
-      rl.close();
-      resolve(/^y(es)?$/i.test(answer.trim()));
-    });
+function createReviewInput() {
+  const input = process.stdin;
+  const rl = createInterface({ input, output: process.stderr });
+  let closed = input.readableEnded || input.destroyed;
+  rl.once("close", () => {
+    closed = true;
   });
+
+  return {
+    ask(prompt: string): Promise<string | undefined> {
+      if (closed) return Promise.resolve(undefined);
+      return new Promise((resolve) => {
+        const onClose = () => resolve(undefined);
+        rl.once("close", onClose);
+        rl.question(prompt, (answer) => {
+          rl.removeListener("close", onClose);
+          resolve(answer.trim());
+        });
+      });
+    },
+    close: () => rl.close(),
+  };
 }
 
-function ask(
-  rl: ReturnType<typeof createInterface>,
-  prompt: string,
-): Promise<string> {
-  return new Promise((resolve) => rl.question(prompt, (answer) => resolve(answer.trim())));
+async function confirmReview(): Promise<boolean> {
+  const review = createReviewInput();
+  try {
+    const answer = await review.ask("Write the whitewashed session? [y/N] ");
+    return answer !== undefined && /^y(es)?$/i.test(answer);
+  } finally {
+    review.close();
+  }
 }
 
-async function interactiveReview(
-  decision: BoundaryDecision,
-  tail: ReplacementTail,
-): Promise<ReviewResponse> {
-  const rl = createInterface({ input: process.stdin, output: process.stderr });
+const interactiveReview: NonNullable<RunDeps["reviewWash"]> = async (decision, tail, complete) => {
+  const review = createReviewInput();
   try {
     const boundaryIds = new Set([
       "default",
@@ -79,10 +77,8 @@ async function interactiveReview(
     ]);
     let boundaryId = "default";
     for (;;) {
-      const answer = await ask(
-        rl,
-        `Boundary [${[...boundaryIds].join("/")}] (default): `,
-      );
+      const answer = await review.ask(`Boundary [${[...boundaryIds].join("/")}] (default): `);
+      if (answer === undefined) return false;
       const selected = answer || "default";
       if (boundaryIds.has(selected)) {
         boundaryId = selected;
@@ -94,17 +90,17 @@ async function interactiveReview(
     const claimEdits: TailClaimEdit[] = [];
     for (const claim of tail.claims) {
       for (;;) {
-        const action = (await ask(
-          rl,
-          `Claim ${claim.id} [keep/drop/edit] (keep): `,
-        )).toLowerCase();
+        const answer = await review.ask(`Claim ${claim.id} [keep/drop/edit] (keep): `);
+        if (answer === undefined) return false;
+        const action = answer.toLowerCase();
         if (action === "" || action === "keep" || action === "k") break;
         if (action === "drop" || action === "d") {
           claimEdits.push({ claimId: claim.id, text: null });
           break;
         }
         if (action === "edit" || action === "e") {
-          const replacement = await ask(rl, "Replacement constraint: ");
+          const replacement = await review.ask("Replacement constraint: ");
+          if (replacement === undefined) return false;
           if (replacement.length === 0) {
             process.stderr.write("Replacement cannot be empty; choose drop instead.\n");
             continue;
@@ -116,38 +112,16 @@ async function interactiveReview(
       }
     }
 
-    const approved = /^y(es)?$/i.test(await ask(rl, "Publish this reviewed wash? [y/N] "));
-    return { approved, boundaryId, claimEdits };
+    complete({ boundaryId, claimEdits });
+    const answer = await review.ask("Publish this reviewed wash? [y/N] ");
+    return answer !== undefined && /^y(es)?$/i.test(answer);
   } finally {
-    rl.close();
+    review.close();
   }
-}
+};
 
 function toStdout(line: string): void {
   process.stdout.write(`${line}\n`);
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function installSlashCommand(deps: RunDeps, force: boolean): Promise<number> {
-  const source = fileURLToPath(new URL("../../.claude/commands/wash.md", import.meta.url));
-  const target = join(deps.cwd, ".claude", "commands", "wash.md");
-  if (!force && await exists(target)) {
-    deps.logger.error(`install: refusing to replace ${target}; pass --force to overwrite`);
-    return EXIT_ABORT;
-  }
-  await ensureGitignore(deps.cwd, deps.logger);
-  await mkdir(dirname(target), { recursive: true });
-  await copyFile(source, target);
-  toStdout(target);
-  return 0;
 }
 
 async function runDoctor(deps: RunDeps): Promise<number> {
@@ -163,7 +137,17 @@ async function runDoctor(deps: RunDeps): Promise<number> {
     }
   }
 
-  const sessionDir = resolveProjectSessionDir(deps.cwd, deps.homeDir);
+  const invocationProject = await resolveProjectRoot({
+    explicitRoot: null,
+    invocationCwd: deps.cwd,
+    sourcePath: null,
+    transcript: null,
+    homeDir: deps.homeDir,
+    logger: deps.logger,
+  });
+  let manifestRoot = invocationProject.root;
+  toStdout(`project root: ${invocationProject.root} (${invocationProject.source})`);
+  const sessionDir = resolveProjectSessionDir(invocationProject.root, deps.homeDir);
   let jsonl: string[] = [];
   try {
     jsonl = (await readdir(sessionDir)).filter((entry) => entry.endsWith(".jsonl"));
@@ -172,25 +156,43 @@ async function runDoctor(deps: RunDeps): Promise<number> {
     toStdout(`session directory: unavailable (${sessionDir})`);
   }
   if (jsonl.length > 0) {
-    const newest = (await Promise.all(jsonl.map(async (entry) => ({
-      entry,
-      mtime: (await stat(join(sessionDir, entry))).mtimeMs,
-    })))).sort((a, b) => b.mtime - a.mtime)[0];
+    const newest = (
+      await Promise.all(
+        jsonl.map(async (entry) => ({
+          entry,
+          mtime: (await stat(join(sessionDir, entry))).mtimeMs,
+        })),
+      )
+    ).sort((a, b) => b.mtime - a.mtime)[0]!;
     try {
       const transcript = parseJsonl(await readFile(join(sessionDir, newest.entry), "utf8"), {
         logger: deps.logger,
       });
       const recognition = recognizeClaudeSession(transcript);
+      const project = await resolveProjectRoot({
+        explicitRoot: null,
+        invocationCwd: deps.cwd,
+        sourcePath: join(sessionDir, newest.entry),
+        transcript,
+        homeDir: deps.homeDir,
+        logger: deps.logger,
+      });
+      manifestRoot = project.root;
+      if (project.root !== invocationProject.root || project.source === "transcript") {
+        toStdout(`session project root: ${project.root} (${project.source})`);
+      }
       toStdout(
         recognition.recognized
           ? `session adapter: structurally compatible (${CLAUDE_SESSION_ADAPTER.name}, Claude Code ${recognition.detectedVersion}; ${isTestedClaudeVersion(recognition.detectedVersion) ? "canary-tested" : "untested version"})`
           : `session adapter: incompatible (${recognition.reasons.join("; ")})`,
       );
     } catch (error) {
-      toStdout(`session adapter: probe failed (${error instanceof Error ? error.message : String(error)})`);
+      toStdout(
+        `session adapter: probe failed (${error instanceof Error ? error.message : String(error)})`,
+      );
     }
   }
-  toStdout(`manifest directory: ${join(deps.cwd, ".claude", "washes")}`);
+  toStdout(`manifest directory: ${join(manifestRoot, ".claude", "washes")}`);
   return 0;
 }
 
@@ -207,13 +209,11 @@ function fillDeps(partial: Partial<RunDeps> | undefined): RunDeps {
     // a Claude Code session" without the real env var leaking through.
     activeSessionId:
       partial && "activeSessionId" in partial
-        ? partial.activeSessionId ?? null
+        ? (partial.activeSessionId ?? null)
         : normalizeSessionId(process.env.CLAUDE_CODE_SESSION_ID),
     pathHasClaude: partial?.pathHasClaude ?? pathHasClaude,
     confirmReview: partial?.confirmReview ?? confirmReview,
-    reviewWash: partial?.reviewWash ?? (
-      partial?.confirmReview ? undefined : interactiveReview
-    ),
+    reviewWash: partial?.reviewWash ?? (partial?.confirmReview ? undefined : interactiveReview),
     runResumeSmokeTest: partial?.runResumeSmokeTest,
     cloneWriter: partial?.cloneWriter,
   };
@@ -225,10 +225,7 @@ function fillDeps(partial: Partial<RunDeps> | undefined): RunDeps {
  * (0 ok/dry-run/help, 2 validation-failed, 3 abort, 4 usage error). Injectable
  * `deps` keep tests hermetic (fixed Clock/UuidGen, MockBackend, fake confirm).
  */
-export async function run(
-  argv: string[],
-  deps?: Partial<RunDeps>,
-): Promise<number> {
+export async function run(argv: string[], deps?: Partial<RunDeps>): Promise<number> {
   const runDeps = fillDeps(deps);
 
   if (wantsHelp(argv)) {
@@ -238,14 +235,6 @@ export async function run(
   if (wantsVersion(argv)) {
     toStdout(VERSION);
     return 0;
-  }
-  if (argv[0] === "install") {
-    const unknown = argv.slice(1).filter((arg) => arg !== "--force");
-    if (unknown.length > 0) {
-      runDeps.logger.error(`usage error: unknown install flag: ${unknown[0]}`);
-      return EXIT_USAGE;
-    }
-    return installSlashCommand(runDeps, argv.includes("--force"));
   }
   if (argv[0] === "doctor") {
     if (argv.length > 1) {

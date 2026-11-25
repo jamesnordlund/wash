@@ -1,8 +1,4 @@
-import type {
-  AnalyzerBackend,
-  AnalyzerInput,
-  AnalyzerProposal,
-} from "./types.js";
+import type { AnalyzerBackend, AnalyzerInput, AnalyzerProposal } from "./types.js";
 
 const EMPTY_PROPOSAL: AnalyzerProposal = {
   verifiedFacts: [],

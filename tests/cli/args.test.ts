@@ -7,6 +7,7 @@ describe("parseArgs", () => {
     expect(o.mode).toBe("auto");
     expect(o.strategy).toBe("default");
     expect(o.input).toBe("auto");
+    expect(o.projectRoot).toBeNull();
     expect(o.outputDir).toBe(".claude/washes");
     expect(o.tokenCap).toBe(800);
     expect(o.dryRun).toBe(false);
@@ -21,27 +22,49 @@ describe("parseArgs", () => {
 
   it("parses the full non-deferred flag set", () => {
     const o = parseArgs([
-      "--mode", "open",
-      "--turn", "7",
+      "--mode",
+      "open",
+      "--turn",
+      "7",
       "--conservative",
-      "--hint", "the api surface",
-      "--since", "s", "--before", "b", "--after", "a",
-      "--keep", "k", "--avoid", "v",
-      "--input", "/tmp/x.jsonl",
-      "--output-dir", "out",
+      "--hint",
+      "the api surface",
+      "--since",
+      "s",
+      "--before",
+      "b",
+      "--after",
+      "a",
+      "--keep",
+      "k",
+      "--avoid",
+      "v",
+      "--input",
+      "/tmp/x.jsonl",
+      "--project-root",
+      "/tmp/project",
+      "--output-dir",
+      "out",
       "--dry-run",
       "--review",
       "--heuristics-only",
-      "--token-cap", "500",
+      "--token-cap",
+      "500",
       "--resume-smoke-test",
     ]);
     expect(o.mode).toBe("open");
     expect(o.turn).toBe(7);
     expect(o.strategy).toBe("conservative");
     expect(o.hints).toEqual({
-      free: "the api surface", since: "s", before: "b", after: "a", keep: "k", avoid: "v",
+      free: "the api surface",
+      since: "s",
+      before: "b",
+      after: "a",
+      keep: "k",
+      avoid: "v",
     });
     expect(o.input).toBe("/tmp/x.jsonl");
+    expect(o.projectRoot).toBe("/tmp/project");
     expect(o.outputDir).toBe("out");
     expect(o.dryRun).toBe(true);
     expect(o.review).toBe(true);
@@ -63,8 +86,12 @@ describe("parseArgs", () => {
 
   it("rejects formerly advertised no-op flags", () => {
     for (const flag of [
-      "--rewrite-happy-path", "--distill-prefix", "--distill-all",
-      "--compress-prefix", "--preserve-user-turns", "--provider",
+      "--rewrite-happy-path",
+      "--distill-prefix",
+      "--distill-all",
+      "--compress-prefix",
+      "--preserve-user-turns",
+      "--provider",
     ]) {
       expect(() => parseArgs([flag])).toThrow(UsageError);
     }
@@ -110,5 +137,16 @@ describe("parseArgs — --samples / --consistency", () => {
 
   it("--samples with a non-integer is a usage error", () => {
     expect(() => parseArgs(["--samples", "abc"])).toThrow(UsageError);
+  });
+
+  it("rejects partially numeric and unsafe integer values", () => {
+    for (const [flag, value] of [
+      ["--samples", "1oops"],
+      ["--turn", "3.5"],
+      ["--token-cap", "800x"],
+      ["--turn", "9007199254740992"],
+    ]) {
+      expect(() => parseArgs([flag, value])).toThrow(UsageError);
+    }
   });
 });

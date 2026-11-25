@@ -18,6 +18,7 @@ exports[`contract surface > locks the CLI flag set (snapshot) 1`] = `
   "--mode",
   "--no-model",
   "--output-dir",
+  "--project-root",
   "--resume-smoke-test",
   "--review",
   "--samples",

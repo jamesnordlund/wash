@@ -19,7 +19,7 @@ const MAX_LEN = 200;
  * Pure; safe to apply repeatedly (idempotent on already-clean prose).
  */
 export function redactTailText(text: string): string {
-  const firstLine = redactSecrets(text).split("\n", 1)[0].trim();
+  const firstLine = (redactSecrets(text).split("\n", 1)[0] ?? "").trim();
   if (firstLine.length <= MAX_LEN) return firstLine;
   return `${firstLine.slice(0, MAX_LEN).trimEnd()}…`;
 }

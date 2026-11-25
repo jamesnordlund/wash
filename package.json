@@ -1,8 +1,13 @@
 {
   "name": "wash-session",
-  "version": "0.1.1",
+  "version": "0.1.2",
+  "private": true,
   "description": "Experimental pre-alpha prefix-preserving Claude Code session surgery (/wash).",
-  "keywords": ["claude-code", "session", "cli"],
+  "keywords": [
+    "claude-code",
+    "session",
+    "skill"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/jamesnordlund/wash.git"
@@ -12,35 +17,38 @@
     "url": "https://github.com/jamesnordlund/wash/issues"
   },
   "type": "module",
-  "bin": {
-    "wash-session": "dist/cli/bin.js"
-  },
-  "files": [
-    "dist/",
-    "evaluation/",
-    "docs/",
-    ".claude/commands/wash.md",
-    "README.md",
-    "CHANGELOG.md",
-    "SECURITY.md",
-    "LICENSE"
-  ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "clean": "node scripts/clean.mjs dist build",
+    "clean:dist": "node scripts/clean.mjs dist",
+    "build": "npm run clean:dist && tsc -p tsconfig.build.json",
+    "bundle": "node scripts/clean.mjs build && npm run build && node scripts/build-skill.mjs",
+    "eval:fixtures": "npm run build && node scripts/evaluate-fixtures.mjs",
+    "install:skill": "npm run bundle && node scripts/install-skill.mjs",
+    "smoke:skill": "npm run bundle && node scripts/skill-smoke.mjs",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint .",
     "typecheck": "tsc --noEmit",
+    "typecheck:strict": "tsc -p tsconfig.strict.json",
     "test": "vitest run",
-    "prepack": "npm run build",
-    "pack:check": "npm pack --dry-run",
-    "smoke:installed": "node scripts/installed-smoke.mjs",
+    "verify": "npm run format:check && npm run lint && npm run typecheck && npm run typecheck:strict && npm test && npm run eval:fixtures && npm run smoke:skill",
     "canary:real": "npm run build && node scripts/real-resume-canary.mjs"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "license": "MIT",
+  "packageManager": "npm@10.9.8",
   "devDependencies": {
-    "@types/node": "^22.10.0",
-    "typescript": "^5.7.0",
-    "vitest": "^4.1.10"
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.0",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "eslint": "10.8.1",
+    "globals": "17.9.0",
+    "prettier": "3.9.6",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.66.0",
+    "vitest": "4.1.10"
   }
 }

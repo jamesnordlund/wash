@@ -13,18 +13,13 @@ const GIT_TIMEOUT_MS = 3000;
 
 function runGit(cwd: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(
-      "git",
-      args,
-      { cwd, timeout: GIT_TIMEOUT_MS, windowsHide: true },
-      (error, stdout) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-        resolve(stdout.toString());
-      },
-    );
+    execFile("git", args, { cwd, timeout: GIT_TIMEOUT_MS, windowsHide: true }, (error, stdout) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve(stdout.toString());
+    });
   });
 }
 
@@ -64,10 +59,7 @@ const EMPTY_STATE: RepoState = {
   isRepo: false,
 };
 
-export async function collectRepoState(
-  cwd: string,
-  deps: { logger: Logger },
-): Promise<RepoState> {
+export async function collectRepoState(cwd: string, deps: { logger: Logger }): Promise<RepoState> {
   try {
     await runGit(cwd, ["rev-parse", "--is-inside-work-tree"]);
   } catch {

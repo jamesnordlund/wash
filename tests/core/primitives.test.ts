@@ -19,9 +19,7 @@ describe("core primitives", () => {
 
   it("systemUuidGen returns a v4-shaped uuid string", () => {
     const id = systemUuidGen.next();
-    expect(id).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-    );
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });
 
   it("a test Clock returns a fixed Date", () => {
@@ -40,12 +38,8 @@ describe("core primitives", () => {
   });
 
   it("stderrLogger writes to stderr only, never stdout", () => {
-    const errSpy = vi
-      .spyOn(process.stderr, "write")
-      .mockImplementation(() => true);
-    const outSpy = vi
-      .spyOn(process.stdout, "write")
-      .mockImplementation(() => true);
+    const errSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const outSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
 
     stderrLogger.info("info-msg");
     stderrLogger.warn("warn-msg");
@@ -59,10 +53,7 @@ describe("core primitives", () => {
   });
 
   it("WashAbort carries its code and message", () => {
-    const err = new WashAbort(
-      "unknown-record-in-modified-region",
-      "unknown type at index 5",
-    );
+    const err = new WashAbort("unknown-record-in-modified-region", "unknown type at index 5");
     expect(err).toBeInstanceOf(Error);
     expect(err).toBeInstanceOf(WashAbort);
     expect(err.code).toBe("unknown-record-in-modified-region");

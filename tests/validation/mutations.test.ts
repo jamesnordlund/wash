@@ -36,11 +36,20 @@ describe("validator mutation checks", () => {
   it("rejects a tool result that precedes its tool use", () => {
     const result = line({
       ...user("u1", null),
-      message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "x" }] },
+      message: {
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: "t1", content: "x" }],
+      },
     });
     const use = line({
-      type: "assistant", uuid: "a1", parentUuid: "u1", sessionId: "s",
-      message: { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "Read", input: {} }] },
+      type: "assistant",
+      uuid: "a1",
+      parentUuid: "u1",
+      sessionId: "s",
+      message: {
+        role: "assistant",
+        content: [{ type: "tool_use", id: "t1", name: "Read", input: {} }],
+      },
     });
     expect(checkToolPairConsistency(`${result}\n${use}\n`).detail).toMatch(/precedes/i);
   });
@@ -69,9 +78,7 @@ describe("validator mutation checks", () => {
     const contents: unknown[] = [
       "plain text",
       "Unicode café 日本語 🚀",
-      ...Array.from({ length: 32 }, (_, index) => [
-        { type: "text", text: `generated-${index}` },
-      ]),
+      ...Array.from({ length: 32 }, (_, index) => [{ type: "text", text: `generated-${index}` }]),
     ];
     for (const [index, content] of contents.entries()) {
       const record = user(`u-${index}`, null) as Record<string, unknown>;
@@ -82,32 +89,37 @@ describe("validator mutation checks", () => {
 
   it("property-style: every source hash mutation invalidates claim provenance", () => {
     const source = `${line(user("u1", null))}\n`;
-    const validHash = createHash("sha256")
-      .update(source.trimEnd())
-      .digest("hex");
+    const validHash = createHash("sha256").update(source.trimEnd()).digest("hex");
     const baseTail = {
       syntheticUserMessage: "Constraint: preserve the existing API.",
       syntheticAssistantMessage: null,
       recordsWritten: 1,
       tokenEstimate: 10,
       mode: "open" as const,
-      claims: [{
-        id: "verified-fact-1",
-        kind: "verified-fact" as const,
-        text: "preserve the existing API",
-        origin: "transcript" as const,
-        evidence: [{ recordIndex: 0, sourceRecordSha256: validHash }],
-      }],
+      claims: [
+        {
+          id: "verified-fact-1",
+          kind: "verified-fact" as const,
+          text: "preserve the existing API",
+          origin: "transcript" as const,
+          evidence: [{ recordIndex: 0, sourceRecordSha256: validHash }],
+        },
+      ],
     };
     expect(checkClaimProvenance(source, baseTail).ok).toBe(true);
     for (let offset = 0; offset < 16; offset++) {
-      const changed = validHash.slice(0, offset) + (validHash[offset] === "a" ? "b" : "a") + validHash.slice(offset + 1);
+      const changed =
+        validHash.slice(0, offset) +
+        (validHash[offset] === "a" ? "b" : "a") +
+        validHash.slice(offset + 1);
       const mutated = {
         ...baseTail,
-        claims: [{
-          ...baseTail.claims[0],
-          evidence: [{ recordIndex: 0, sourceRecordSha256: changed }],
-        }],
+        claims: [
+          {
+            ...baseTail.claims[0],
+            evidence: [{ recordIndex: 0, sourceRecordSha256: changed }],
+          },
+        ],
       };
       expect(checkClaimProvenance(source, mutated).ok).toBe(false);
     }
@@ -121,21 +133,25 @@ describe("validator mutation checks", () => {
       recordsWritten: 1,
       tokenEstimate: 10,
       mode: "open" as const,
-      claims: [{
-        id: "user-constraint-1",
-        kind: "user-constraint" as const,
-        text: "Preserve: the public API",
-        origin: "user-hint" as const,
-        evidence: [],
-      }],
+      claims: [
+        {
+          id: "user-constraint-1",
+          kind: "user-constraint" as const,
+          text: "Preserve: the public API",
+          origin: "user-hint" as const,
+          evidence: [],
+        },
+      ],
     };
     expect(checkClaimProvenance(source, tail).ok).toBe(true);
     const fabricated = {
       ...tail,
-      claims: [{
-        ...tail.claims[0],
-        evidence: [{ recordIndex: 0, sourceRecordSha256: "a".repeat(64) }],
-      }],
+      claims: [
+        {
+          ...tail.claims[0],
+          evidence: [{ recordIndex: 0, sourceRecordSha256: "a".repeat(64) }],
+        },
+      ],
     };
     expect(checkClaimProvenance(source, fabricated).ok).toBe(false);
   });

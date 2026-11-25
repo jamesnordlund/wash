@@ -97,17 +97,19 @@ describe("calibrateConfidence — one dominant, corroborated, well-separated, lo
 describe("calibrateConfidence — conversational impact governs record-count diagnostics", () => {
   it("does not cap confidence merely because many metadata records are removed", () => {
     const chosen = cand({ idealIndex: 50, strength: 1, support: 2 });
-    const result = calibrateConfidence(input({
-      totalRecords: 100,
-      preserveThroughIndex: 49,
-      chosen,
-      candidates: [chosen],
-      removalImpact: {
-        logicalTurnFraction: 0.02,
-        userTurnFraction: 0.02,
-        tokenFraction: 0.03,
-      },
-    }));
+    const result = calibrateConfidence(
+      input({
+        totalRecords: 100,
+        preserveThroughIndex: 49,
+        chosen,
+        candidates: [chosen],
+        removalImpact: {
+          logicalTurnFraction: 0.02,
+          userTurnFraction: 0.02,
+          tokenFraction: 0.03,
+        },
+      }),
+    );
     expect(result.removalFraction).toBe(0.5);
     expect(result.consequenceFraction).toBe(0.03);
     expect(result.confidence).toBe("high");
@@ -115,17 +117,19 @@ describe("calibrateConfidence — conversational impact governs record-count dia
 
   it("forces review when a small record slice removes most meaningful turns", () => {
     const chosen = cand({ idealIndex: 98, strength: 1, support: 2 });
-    const result = calibrateConfidence(input({
-      totalRecords: 100,
-      preserveThroughIndex: 97,
-      chosen,
-      candidates: [chosen],
-      removalImpact: {
-        logicalTurnFraction: 0.75,
-        userTurnFraction: 1,
-        tokenFraction: 0.1,
-      },
-    }));
+    const result = calibrateConfidence(
+      input({
+        totalRecords: 100,
+        preserveThroughIndex: 97,
+        chosen,
+        candidates: [chosen],
+        removalImpact: {
+          logicalTurnFraction: 0.75,
+          userTurnFraction: 1,
+          tokenFraction: 0.1,
+        },
+      }),
+    );
     expect(result.removalFraction).toBe(0.02);
     expect(result.consequenceFraction).toBe(1);
     expect(result.forceReview).toBe(true);
@@ -181,9 +185,7 @@ describe("calibrateConfidence — --aggressive lifts the removal cap and records
       }),
     );
     expect(result.forceReview).toBe(false);
-    expect(
-      result.reasons.some((r) => /--aggressive.*override honored/.test(r)),
-    ).toBe(true);
+    expect(result.reasons.some((r) => /--aggressive.*override honored/.test(r))).toBe(true);
   });
 });
 
@@ -242,9 +244,7 @@ describe("calibrateConfidence — model agreement guard (step 2a, additive)", ()
     );
     expect(result.forceReview).toBe(true);
     expect(result.confidence).not.toBe("high");
-    expect(
-      result.reasons.some((r) => /samples disagree, review forced/.test(r)),
-    ).toBe(true);
+    expect(result.reasons.some((r) => /samples disagree, review forced/.test(r))).toBe(true);
   });
 
   it("agreement exactly at the threshold does NOT force review on this term (strict <)", () => {
@@ -258,9 +258,7 @@ describe("calibrateConfidence — model agreement guard (step 2a, additive)", ()
         agreement: AGREEMENT_FORCE_REVIEW,
       }),
     );
-    expect(
-      result.reasons.some((r) => /samples disagree/.test(r)),
-    ).toBe(false);
+    expect(result.reasons.some((r) => /samples disagree/.test(r))).toBe(false);
   });
 
   it("agreement undefined leaves the ladder inert (heuristic path unchanged)", () => {
@@ -292,9 +290,7 @@ describe("calibrateConfidence — model agreement guard (step 2a, additive)", ()
 
 describe("calibrateConfidence — low / no-candidate forces review", () => {
   it("no chosen candidate yields low and forces review", () => {
-    const result = calibrateConfidence(
-      input({ chosen: null, candidates: [] }),
-    );
+    const result = calibrateConfidence(input({ chosen: null, candidates: [] }));
     expect(result.confidence).toBe("low");
     expect(result.forceReview).toBe(true);
     expect(result.reasons.some((r) => /no strong signal/.test(r))).toBe(true);
@@ -305,8 +301,7 @@ describe("calibrateConfidence — force-review threshold boundary", () => {
   it("fires exactly at REMOVAL_FRACTION_FORCE_REVIEW", () => {
     // total 10, force at fraction 0.6 => removedRecords 6 => preserve = 3.
     const total = 10;
-    const preserve =
-      total - Math.round(total * REMOVAL_FRACTION_FORCE_REVIEW) - 1;
+    const preserve = total - Math.round(total * REMOVAL_FRACTION_FORCE_REVIEW) - 1;
     const result = calibrateConfidence(
       input({
         totalRecords: total,

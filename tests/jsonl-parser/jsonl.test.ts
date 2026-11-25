@@ -7,9 +7,33 @@ const deps = { logger: silentLogger };
 describe("parseJsonl — multi-type classification", () => {
   it("classifies user/assistant/tool/meta records correctly", () => {
     const text = [
-      JSON.stringify({ type: "user", uuid: "a", parentUuid: null, sessionId: "s", message: { role: "user", content: "hi" } }),
-      JSON.stringify({ type: "assistant", uuid: "b", parentUuid: "a", sessionId: "s", message: { role: "assistant", content: [{ type: "tool_use", id: "toolu_1", name: "Bash" }] } }),
-      JSON.stringify({ type: "user", uuid: "c", parentUuid: "b", sessionId: "s", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "ok" }] } }),
+      JSON.stringify({
+        type: "user",
+        uuid: "a",
+        parentUuid: null,
+        sessionId: "s",
+        message: { role: "user", content: "hi" },
+      }),
+      JSON.stringify({
+        type: "assistant",
+        uuid: "b",
+        parentUuid: "a",
+        sessionId: "s",
+        message: {
+          role: "assistant",
+          content: [{ type: "tool_use", id: "toolu_1", name: "Bash" }],
+        },
+      }),
+      JSON.stringify({
+        type: "user",
+        uuid: "c",
+        parentUuid: "b",
+        sessionId: "s",
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "ok" }],
+        },
+      }),
       JSON.stringify({ type: "file-history-snapshot", uuid: "d", sessionId: "s", messageId: "b" }),
     ].join("\n");
 
@@ -24,9 +48,7 @@ describe("parseJsonl — multi-type classification", () => {
     expect(t.records[3].isMeta).toBe(true);
     expect(t.records[1].toolUseIds).toEqual(["toolu_1"]);
     expect(t.records[2].toolResultIds).toEqual(["toolu_1"]);
-    expect(t.toolPairs).toEqual([
-      { assistantIndex: 1, userIndex: 2, toolUseId: "toolu_1" },
-    ]);
+    expect(t.toolPairs).toEqual([{ assistantIndex: 1, userIndex: 2, toolUseId: "toolu_1" }]);
     expect(t.schemaFingerprint.observed_record_types).toContain("assistant");
     expect(t.schemaFingerprint.observed_record_types).toContain("file-history-snapshot");
   });
@@ -34,7 +56,13 @@ describe("parseJsonl — multi-type classification", () => {
   it("captures cli_version from the first record carrying version", () => {
     const text = [
       JSON.stringify({ type: "mode", sessionId: "s" }),
-      JSON.stringify({ type: "user", uuid: "a", sessionId: "s", version: "9.9.9", message: { role: "user", content: "hi" } }),
+      JSON.stringify({
+        type: "user",
+        uuid: "a",
+        sessionId: "s",
+        version: "9.9.9",
+        message: { role: "user", content: "hi" },
+      }),
     ].join("\n");
     const t = parseJsonl(text, deps);
     expect(t.schemaFingerprint.cli_version).toBe("9.9.9");
@@ -55,7 +83,12 @@ describe("parseJsonl — multi-type classification", () => {
 
   it("retains an unparseable line as parsed:null without throwing", () => {
     const text = [
-      JSON.stringify({ type: "user", uuid: "a", sessionId: "s", message: { role: "user", content: "hi" } }),
+      JSON.stringify({
+        type: "user",
+        uuid: "a",
+        sessionId: "s",
+        message: { role: "user", content: "hi" },
+      }),
       "{ this is not valid json ]",
     ].join("\n");
     const t = parseJsonl(text, deps);
@@ -67,7 +100,12 @@ describe("parseJsonl — multi-type classification", () => {
 
   it("ignores a trailing newline (no empty final record)", () => {
     const text =
-      JSON.stringify({ type: "user", uuid: "a", sessionId: "s", message: { role: "user", content: "hi" } }) + "\n";
+      JSON.stringify({
+        type: "user",
+        uuid: "a",
+        sessionId: "s",
+        message: { role: "user", content: "hi" },
+      }) + "\n";
     const t = parseJsonl(text, deps);
     expect(t.records).toHaveLength(1);
   });

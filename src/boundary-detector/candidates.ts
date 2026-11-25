@@ -1,8 +1,5 @@
 import type { ParsedTranscript } from "../transcript-model/index.js";
-import {
-  isLegalCutPoint,
-  nearestLegalCutBefore,
-} from "../transcript-model/index.js";
+import { isLegalCutPoint, nearestLegalCutBefore } from "../transcript-model/index.js";
 
 /** All legal preserve boundaries in ascending order. */
 export function legalCutPoints(t: ParsedTranscript): number[] {
@@ -31,19 +28,13 @@ export function snapPreserve(
  * Latest legal cut at or after `defaultIndex` (conservative — larger prefix),
  * still legal and before /wash.
  */
-export function laterLegal(
-  points: number[],
-  defaultIndex: number,
-): number | null {
+export function laterLegal(points: number[], defaultIndex: number): number | null {
   const after = points.filter((p) => p > defaultIndex);
-  return after.length > 0 ? after[0] : null;
+  return after[0] ?? null;
 }
 
 /** Earliest legal cut at or before `defaultIndex` (aggressive — smaller prefix). */
-export function earlierLegal(
-  points: number[],
-  defaultIndex: number,
-): number | null {
+export function earlierLegal(points: number[], defaultIndex: number): number | null {
   const before = points.filter((p) => p < defaultIndex);
-  return before.length > 0 ? before[before.length - 1] : null;
+  return before.at(-1) ?? null;
 }

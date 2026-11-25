@@ -22,17 +22,14 @@ export function isLegalCutPoint(t: ParsedTranscript, index: number): boolean {
     return false;
   }
 
-  if (!t.records[k].isMessage) {
+  if (!t.records[k]?.isMessage) {
     return false;
   }
 
   return true;
 }
 
-export function nearestLegalCutBefore(
-  t: ParsedTranscript,
-  index: number,
-): number {
+export function nearestLegalCutBefore(t: ParsedTranscript, index: number): number {
   let k = Math.min(index, t.records.length - 1);
   while (k >= 0) {
     if (isLegalCutPoint(t, k)) {

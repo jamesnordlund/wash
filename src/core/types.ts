@@ -31,6 +31,7 @@ export interface WashOptions {
   strategy: "conservative" | "aggressive" | "default";
   hints: Hints;
   input: "auto" | string;
+  projectRoot: string | null;
   outputDir: string;
   dryRun: boolean;
   review: boolean;

@@ -4,12 +4,10 @@ import { HELP_TEXT, VERSION } from "../../src/cli/args.js";
 
 function captureStdout() {
   const lines: string[] = [];
-  const spy = vi
-    .spyOn(process.stdout, "write")
-    .mockImplementation((chunk: string | Uint8Array) => {
-      lines.push(chunk.toString());
-      return true;
-    });
+  const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
+    lines.push(chunk.toString());
+    return true;
+  });
   return { lines, restore: () => spy.mockRestore() };
 }
 
@@ -25,11 +23,28 @@ describe("--help / --version", () => {
     expect(code).toBe(0);
     const out = lines.join("");
     for (const flag of [
-      "--mode", "--turn", "--conservative", "--aggressive",
-      "--hint", "--since", "--before", "--after", "--keep", "--avoid",
-      "--input", "--output-dir", "--dry-run", "--review", "--force",
-      "--heuristics-only", "--no-model",
-      "--help", "--version", "--token-cap", "--resume-smoke-test",
+      "--mode",
+      "--turn",
+      "--conservative",
+      "--aggressive",
+      "--hint",
+      "--since",
+      "--before",
+      "--after",
+      "--keep",
+      "--avoid",
+      "--input",
+      "--project-root",
+      "--output-dir",
+      "--dry-run",
+      "--review",
+      "--force",
+      "--heuristics-only",
+      "--no-model",
+      "--help",
+      "--version",
+      "--token-cap",
+      "--resume-smoke-test",
     ]) {
       expect(out).toContain(flag);
     }

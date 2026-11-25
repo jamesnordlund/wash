@@ -15,10 +15,7 @@ export function buildToolPairs(records: TranscriptRecord[]): ToolPair[] {
     }
     for (const toolUseId of rec.toolUseIds) {
       const answer = records.find(
-        (r) =>
-          r.index > rec.index &&
-          r.type === "user" &&
-          r.toolResultIds.includes(toolUseId),
+        (r) => r.index > rec.index && r.type === "user" && r.toolResultIds.includes(toolUseId),
       );
       if (answer) {
         pairs.push({
@@ -32,9 +29,7 @@ export function buildToolPairs(records: TranscriptRecord[]): ToolPair[] {
   return pairs;
 }
 
-export function buildSidechainSpans(
-  records: TranscriptRecord[],
-): SidechainSpan[] {
+export function buildSidechainSpans(records: TranscriptRecord[]): SidechainSpan[] {
   const spans: SidechainSpan[] = [];
   let start: number | null = null;
   for (const rec of records) {
@@ -66,21 +61,18 @@ export function buildLogicalTurns(records: TranscriptRecord[]): LogicalTurn[] {
         endIndex: rec.index,
       });
     } else if (turns.length > 0) {
-      turns[turns.length - 1].endIndex = rec.index;
+      turns[turns.length - 1]!.endIndex = rec.index;
     }
   }
   return turns;
 }
 
-export function turnToRecordBoundary(
-  t: ParsedTranscript,
-  turnN: number,
-): number {
+export function turnToRecordBoundary(t: ParsedTranscript, turnN: number): number {
   const count = t.logicalTurns.length;
   if (turnN < 1 || turnN > count) {
     throw new UsageError(
       `--turn ${turnN} out of range: transcript has ${count} logical turn${count === 1 ? "" : "s"}`,
     );
   }
-  return t.logicalTurns[turnN - 1].endIndex;
+  return t.logicalTurns[turnN - 1]!.endIndex;
 }

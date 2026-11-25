@@ -10,12 +10,10 @@ import { silentLogger } from "../fixtures/load.js";
 
 function captureStdout() {
   const lines: string[] = [];
-  const spy = vi
-    .spyOn(process.stdout, "write")
-    .mockImplementation((chunk: string | Uint8Array) => {
-      lines.push(chunk.toString());
-      return true;
-    });
+  const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
+    lines.push(chunk.toString());
+    return true;
+  });
   return { lines, restore: () => spy.mockRestore() };
 }
 
@@ -47,9 +45,7 @@ describe("e2e happy path (auto mode, user-correction fixture)", () => {
           evidence: ["the user corrected the assistant at the next turn"],
         },
       ],
-      failedHypotheses: [
-        { text: "rewriting the whole module from scratch", recordIndex: 1 },
-      ],
+      failedHypotheses: [{ text: "rewriting the whole module from scratch", recordIndex: 1 }],
       negativeConstraints: ["rewriting the module instead of renaming"],
       verifiedFacts: [
         { text: "the task is a class rename", recordIndex: 0, evidence: "user statement" },
@@ -96,10 +92,9 @@ describe("e2e happy path (auto mode, user-correction fixture)", () => {
     //    detector's snap decision). Feed the pre-run bytes' hash as the "before"
     //    hash so `original-unmodified` genuinely compares before/after.
     const preserveThroughIndex = manifest.boundary.preserve_through.message_index;
-    const sourceRecordCount = parseJsonl(
-      originalBytesBefore.toString("utf8"),
-      { logger: silentLogger },
-    ).records.length;
+    const sourceRecordCount = parseJsonl(originalBytesBefore.toString("utf8"), {
+      logger: silentLogger,
+    }).records.length;
     const removedIndices: number[] = [];
     for (let i = preserveThroughIndex + 1; i < sourceRecordCount; i++) {
       removedIndices.push(i);
@@ -117,24 +112,27 @@ describe("e2e happy path (auto mode, user-correction fixture)", () => {
         recordsWritten: manifest.replacement_tail.records_written,
         tokenEstimate: 0,
         mode: manifest.mode === "closed" ? "closed" : "open",
-        claims: manifest.evidence_backed_claims.map((claim: {
-          id: string;
-          kind: "verified-fact" | "failed-path" | "canonical-direction";
-          text: string;
-          origin: "transcript" | "reviewer";
-          evidence: { record_index: number; source_record_sha256: string }[];
-        }) => ({
-          id: claim.id,
-          kind: claim.kind,
-          text: claim.text,
-          origin: claim.origin,
-          evidence: claim.evidence.map((evidence) => ({
-            recordIndex: evidence.record_index,
-            sourceRecordSha256: evidence.source_record_sha256,
-          })),
-        })),
+        claims: manifest.evidence_backed_claims.map(
+          (claim: {
+            id: string;
+            kind: "verified-fact" | "failed-path" | "canonical-direction";
+            text: string;
+            origin: "transcript" | "reviewer";
+            evidence: { record_index: number; source_record_sha256: string }[];
+          }) => ({
+            id: claim.id,
+            kind: claim.kind,
+            text: claim.text,
+            origin: claim.origin,
+            evidence: claim.evidence.map((evidence) => ({
+              recordIndex: evidence.record_index,
+              sourceRecordSha256: evidence.source_record_sha256,
+            })),
+          }),
+        ),
       },
       manifestPath: join(washesDir, manifestJson!),
+      expectedLeafUuid: "u-1",
     });
     // Every check must be green on a well-formed clone — including
     // `original-unmodified` against the real before-hash.
@@ -150,7 +148,9 @@ describe("e2e happy path (auto mode, user-correction fixture)", () => {
     // 6. A byte-for-byte backup was kept.
     const backups = await readdirP(join(washesDir, "backups"));
     expect(backups.length).toBe(1);
-    expect((await readFileP(join(washesDir, "backups", backups[0]))).equals(originalBytesBefore)).toBe(true);
+    expect(
+      (await readFileP(join(washesDir, "backups", backups[0]))).equals(originalBytesBefore),
+    ).toBe(true);
 
     await cleanIn();
     await cleanCwd();

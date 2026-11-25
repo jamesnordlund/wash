@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { redactTailText } from "../../src/replacement-tail/redact.js";
 import { generateTail } from "../../src/replacement-tail/index.js";
-import { proposal, decision, cleanClause, tailDeps } from "./helpers.js";
+import { proposal, cleanClause, tailDeps } from "./helpers.js";
 
 describe("redactTailText (F-01)", () => {
   it("redacts an OpenAI-style sk- key", () => {
@@ -57,7 +57,6 @@ describe("redactTailText (F-01)", () => {
 describe("F-01: secrets are redacted in the rendered tail", () => {
   it("a fact containing sk-/Bearer/hex blob is redacted in the emitted tail", () => {
     const tail = generateTail(
-      decision(),
       proposal({
         verifiedFacts: [
           {
@@ -81,10 +80,13 @@ describe("F-01: secrets are redacted in the rendered tail", () => {
 
   it("normal fact prose is rendered verbatim (no false redaction)", () => {
     const tail = generateTail(
-      decision(),
       proposal({
         verifiedFacts: [
-          { text: "sessions are stored as JSONL under the project dir", recordIndex: 3, evidence: "tool output" },
+          {
+            text: "sessions are stored as JSONL under the project dir",
+            recordIndex: 3,
+            evidence: "tool output",
+          },
         ],
       }),
       cleanClause(),

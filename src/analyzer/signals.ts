@@ -1,7 +1,4 @@
-import type {
-  ParsedTranscript,
-  TranscriptRecord,
-} from "../transcript-model/index.js";
+import type { ParsedTranscript, TranscriptRecord } from "../transcript-model/index.js";
 
 export type SignalWeight = "high" | "medium" | "low";
 
@@ -70,8 +67,7 @@ const CORRECTION_RE =
   /\b(no,|that'?s wrong|not what|undo|revert|stop|actually|you misunderstood)\b/i;
 const REDESIGN_RE =
   /\b(redesign|refactor the|rewrite|new architecture|instead we should|rip out|start over|from scratch|brand new)\b/i;
-const APOLOGY_RE =
-  /\b(apolog|my mistake|let me reconsider|that was wrong)\b/i;
+const APOLOGY_RE = /\b(apolog|my mistake|let me reconsider|that was wrong)\b/i;
 const ERROR_RE = /\b(error|fail(ed|ure|s)?|not found|exception|cannot)\b/i;
 
 function firstAssistantWorkIndex(t: ParsedTranscript): number {
@@ -80,12 +76,10 @@ function firstAssistantWorkIndex(t: ParsedTranscript): number {
 }
 
 /** The assistant record nearest before `index`, if any. */
-function precedingAssistant(
-  t: ParsedTranscript,
-  index: number,
-): number | null {
+function precedingAssistant(t: ParsedTranscript, index: number): number | null {
   for (let i = index - 1; i >= 0; i--) {
-    if (t.records[i].type === "assistant") return t.records[i].index;
+    const record = t.records[i];
+    if (record?.type === "assistant") return record.index;
   }
   return null;
 }
@@ -122,14 +116,11 @@ export function detectSignals(t: ParsedTranscript): Signal[] {
   // Repeated failed loop: >= 2 tool_result records with error text (high).
   // Onset is the assistant record that began the loop (before the first error).
   const errorResults = t.records.filter(
-    (r) =>
-      r.type === "user" &&
-      r.toolResultIds.length > 0 &&
-      ERROR_RE.test(recordText(r)),
+    (r) => r.type === "user" && r.toolResultIds.length > 0 && ERROR_RE.test(recordText(r)),
   );
   if (errorResults.length >= 2) {
-    const onset =
-      precedingAssistant(t, errorResults[0].index) ?? errorResults[0].index;
+    const firstError = errorResults[0]!;
+    const onset = precedingAssistant(t, firstError.index) ?? firstError.index;
     signals.push({
       recordIndex: onset,
       kind: "repeated-failed-loop",
@@ -176,8 +167,7 @@ export function detectSignals(t: ParsedTranscript): Signal[] {
   return signals;
 }
 
-const weightMass = (w: SignalWeight): number =>
-  w === "high" ? 1.0 : w === "medium" ? 0.6 : 0.3;
+const weightMass = (w: SignalWeight): number => (w === "high" ? 1.0 : w === "medium" ? 0.6 : 0.3);
 
 /**
  * Density-changepoint onset placement. Choose the cut point
@@ -213,10 +203,7 @@ const weightMass = (w: SignalWeight): number =>
  * raises `before(k)` at later cut points AND scores poorly as its own cut (little
  * mass follows it), so it is never chosen over a genuine later step-up.
  */
-export function selectOnset(
-  signals: Signal[],
-  totalRecords: number,
-): number | null {
+export function selectOnset(signals: Signal[], totalRecords: number): number | null {
   if (signals.length === 0) return null;
   const end = totalRecords;
   const onsets = [...new Set(signals.map((s) => s.recordIndex))];
@@ -224,10 +211,7 @@ export function selectOnset(
   const highKindsInWindow = (from: number): number => {
     const kinds = new Set<string>();
     for (const s of signals) {
-      if (
-        s.weight === "high" &&
-        Math.abs(s.recordIndex - from) < DENSITY_WINDOW_RECORDS
-      ) {
+      if (s.weight === "high" && Math.abs(s.recordIndex - from) < DENSITY_WINDOW_RECORDS) {
         kinds.add(s.kind);
       }
     }

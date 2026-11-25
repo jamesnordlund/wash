@@ -1,13 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import {
-  ClaudeCliBackend,
-  type RunClaudeProcess,
-} from "../../src/analyzer/claude-cli.js";
-import {
-  clusterOnsets,
-  consensusCluster,
-  sampleOnset,
-} from "../../src/analyzer/consistency.js";
+import { ClaudeCliBackend, type RunClaudeProcess } from "../../src/analyzer/claude-cli.js";
+import { clusterOnsets, consensusCluster, sampleOnset } from "../../src/analyzer/consistency.js";
 import { HeuristicBackend } from "../../src/analyzer/heuristic.js";
 import { parseJsonl } from "../../src/jsonl-parser/index.js";
 import { detectBoundary } from "../../src/boundary-detector/index.js";
@@ -20,16 +13,18 @@ const parserDeps = { logger: silentLogger };
 function inputFor(fixture: string, samples: number): AnalyzerInput {
   const base = loadFixture(fixture).trimEnd().split("\n");
   for (let i = base.length; i < 180; i++) {
-    base.push(JSON.stringify({
-      type: "user",
-      uuid: `pad-${i}`,
-      parentUuid: null,
-      sessionId: "padded-session",
-      version: "2.1.220",
-      userType: "external",
-      isSidechain: false,
-      message: { role: "user", content: `padding record ${i}` },
-    }));
+    base.push(
+      JSON.stringify({
+        type: "user",
+        uuid: `pad-${i}`,
+        parentUuid: null,
+        sessionId: "padded-session",
+        version: "2.1.220",
+        userType: "external",
+        isSidechain: false,
+        message: { role: "user", content: `padding record ${i}` },
+      }),
+    );
   }
   return {
     transcript: parseJsonl(base.join("\n") + "\n", parserDeps),
@@ -53,6 +48,7 @@ function baseOptions(overrides: Partial<WashOptions> = {}): WashOptions {
     strategy: "default",
     hints: {},
     input: "auto",
+    projectRoot: null,
     outputDir: ".claude/washes",
     dryRun: false,
     review: false,
@@ -240,11 +236,19 @@ describe("ClaudeCliBackend.analyze — self-consistency ensemble", () => {
     const backend = new ClaudeCliBackend({ runClaudeProcess: runner, logger: silentLogger });
     await backend.analyze(inputFor("user-correction.jsonl", 3));
     for (const call of (runner as ReturnType<typeof vi.fn>).mock.calls) {
-      expect(call[0]).toEqual(expect.arrayContaining([
-        "--safe-mode", "-p", "--tools", "", "--strict-mcp-config",
-        "--disable-slash-commands", "--no-session-persistence", "--no-chrome",
-        "--json-schema",
-      ]));
+      expect(call[0]).toEqual(
+        expect.arrayContaining([
+          "--safe-mode",
+          "-p",
+          "--tools",
+          "",
+          "--strict-mcp-config",
+          "--disable-slash-commands",
+          "--no-session-persistence",
+          "--no-chrome",
+          "--json-schema",
+        ]),
+      );
     }
   });
 });
@@ -265,8 +269,22 @@ describe("ensemble → detectBoundary — disagreement forces review", () => {
       openQuestions: [],
       negativeConstraints: [],
       boundaryCandidates: [
-        { idealIndex: 1, confidence: "low", summary: "consensus", evidence: ["e"], strength: 1 / 3, support: 1 },
-        { idealIndex: 3, confidence: "low", summary: "alt", evidence: ["e2"], strength: 1 / 3, support: 1 },
+        {
+          idealIndex: 1,
+          confidence: "low",
+          summary: "consensus",
+          evidence: ["e"],
+          strength: 1 / 3,
+          support: 1,
+        },
+        {
+          idealIndex: 3,
+          confidence: "low",
+          summary: "alt",
+          evidence: ["e2"],
+          strength: 1 / 3,
+          support: 1,
+        },
       ],
       resolutionEvidence: { resolved: false, evidence: [] },
       relevantFiles: [],
@@ -276,9 +294,9 @@ describe("ensemble → detectBoundary — disagreement forces review", () => {
     const decision = detectBoundary(proposal, transcript, baseOptions(), { logger: silentLogger });
     expect(decision.force_review).toBe(true);
     expect(decision.confidence).not.toBe("high");
-    expect(
-      decision.confidence_reasons.some((r) => /samples disagree, review forced/.test(r)),
-    ).toBe(true);
+    expect(decision.confidence_reasons.some((r) => /samples disagree, review forced/.test(r))).toBe(
+      true,
+    );
     // The minority cluster is recorded as an alternative.
     expect(decision.alternatives.some((a) => /disagreement-onset/.test(a.boundary_id))).toBe(true);
   });
@@ -298,7 +316,14 @@ describe("ensemble → detectBoundary — disagreement forces review", () => {
       openQuestions: [],
       negativeConstraints: [],
       boundaryCandidates: [
-        { idealIndex: 1, confidence: "medium", summary: "consensus", evidence: ["e"], strength: 2 / 3, support: 2 },
+        {
+          idealIndex: 1,
+          confidence: "medium",
+          summary: "consensus",
+          evidence: ["e"],
+          strength: 2 / 3,
+          support: 2,
+        },
       ],
       resolutionEvidence: { resolved: false, evidence: [] },
       relevantFiles: [],
@@ -306,8 +331,6 @@ describe("ensemble → detectBoundary — disagreement forces review", () => {
       sampleCount: 3,
     };
     const decision = detectBoundary(proposal, transcript, baseOptions(), { logger: silentLogger });
-    expect(
-      decision.confidence_reasons.some((r) => /samples disagree/.test(r)),
-    ).toBe(false);
+    expect(decision.confidence_reasons.some((r) => /samples disagree/.test(r))).toBe(false);
   });
 });

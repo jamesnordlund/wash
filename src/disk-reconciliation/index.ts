@@ -8,10 +8,7 @@ export interface ReconciliationClause {
   offeredStash: boolean;
 }
 
-function classifyFailedPathFiles(
-  repo: RepoState,
-  failedPathFiles: string[],
-): string[] {
+function classifyFailedPathFiles(repo: RepoState, failedPathFiles: string[]): string[] {
   const failed = new Set(failedPathFiles);
   return repo.changed_files.filter((file) => failed.has(file));
 }
@@ -19,10 +16,7 @@ function classifyFailedPathFiles(
 /**
  * Returns exactly one reconciliation clause. Never executes git.
  */
-export function reconcile(
-  repo: RepoState,
-  failedPathFiles: string[],
-): ReconciliationClause {
+export function reconcile(repo: RepoState, failedPathFiles: string[]): ReconciliationClause {
   if (!repo.isRepo) {
     return {
       working_tree_contains_failed_path_changes: "unknown",

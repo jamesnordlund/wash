@@ -28,32 +28,22 @@ describe("HeuristicBackend — signal detection", () => {
   });
 
   it("detects a user-correction onset candidate", async () => {
-    const proposal = await new HeuristicBackend().analyze(
-      inputFor("user-correction.jsonl"),
-    );
+    const proposal = await new HeuristicBackend().analyze(inputFor("user-correction.jsonl"));
     expect(proposal.boundaryCandidates.length).toBeGreaterThanOrEqual(1);
     // The corrected assistant over-reach is at record index 1 (the onset).
-    expect(
-      proposal.boundaryCandidates.some((c) => c.idealIndex === 1),
-    ).toBe(true);
+    expect(proposal.boundaryCandidates.some((c) => c.idealIndex === 1)).toBe(true);
   });
 
   it("detects a repeated-failed-loop onset candidate", async () => {
-    const proposal = await new HeuristicBackend().analyze(
-      inputFor("repeated-failed-loop.jsonl"),
-    );
+    const proposal = await new HeuristicBackend().analyze(inputFor("repeated-failed-loop.jsonl"));
     expect(proposal.boundaryCandidates.length).toBeGreaterThanOrEqual(1);
-    expect(
-      proposal.testResults.some((r) => r.result === "fail"),
-    ).toBe(true);
+    expect(proposal.testResults.some((r) => r.result === "fail")).toBe(true);
   });
 });
 
 describe("HeuristicBackend — conservative classification", () => {
   it("does NOT promote assistant speculation to verified facts", async () => {
-    const proposal = await new HeuristicBackend().analyze(
-      inputFor("unresolved.jsonl"),
-    );
+    const proposal = await new HeuristicBackend().analyze(inputFor("unresolved.jsonl"));
     // Assistant records speculate ("might be a race condition", "still unclear").
     expect(proposal.agentSpeculation.length).toBeGreaterThanOrEqual(1);
     const verifiedText = proposal.verifiedFacts.map((f) => f.text).join(" ");
@@ -66,15 +56,11 @@ describe("HeuristicBackend — conservative classification", () => {
   });
 
   it("marks a session resolved only with tool/user evidence", async () => {
-    const resolved = await new HeuristicBackend().analyze(
-      inputFor("resolved-with-evidence.jsonl"),
-    );
+    const resolved = await new HeuristicBackend().analyze(inputFor("resolved-with-evidence.jsonl"));
     expect(resolved.resolutionEvidence.resolved).toBe(true);
     expect(resolved.resolutionEvidence.evidence.length).toBeGreaterThanOrEqual(1);
 
-    const unresolved = await new HeuristicBackend().analyze(
-      inputFor("unresolved.jsonl"),
-    );
+    const unresolved = await new HeuristicBackend().analyze(inputFor("unresolved.jsonl"));
     expect(unresolved.resolutionEvidence.resolved).toBe(false);
   });
 });
@@ -84,14 +70,10 @@ describe("HeuristicBackend — hint biasing", () => {
     const withHint = await new HeuristicBackend().analyze(
       inputFor("user-correction.jsonl", { avoid: "renaming only understood" }),
     );
-    const noHint = await new HeuristicBackend().analyze(
-      inputFor("user-correction.jsonl"),
-    );
+    const noHint = await new HeuristicBackend().analyze(inputFor("user-correction.jsonl"));
     // The hint measurably changes the candidate set (a new hinted onset at the
     // "Understood, renaming only" record appears).
     expect(withHint.boundaryCandidates).not.toEqual(noHint.boundaryCandidates);
-    expect(
-      withHint.boundaryCandidates.some((c) => c.idealIndex === 3),
-    ).toBe(true);
+    expect(withHint.boundaryCandidates.some((c) => c.idealIndex === 3)).toBe(true);
   });
 });

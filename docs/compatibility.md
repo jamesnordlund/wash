@@ -4,11 +4,11 @@ Session surgery is enabled only when the source passes the full record-shape
 recognizer. Claude Code's recorded version is retained as diagnostic metadata;
 it is not itself a compatibility gate.
 
-| Adapter | Recognition policy | Tested fixture | Real resume |
-| --- | --- | --- | --- |
+| Adapter        | Recognition policy     | Tested fixture                     | Real resume                                                                          |
+| -------------- | ---------------------- | ---------------------------------- | ------------------------------------------------------------------------------------ |
 | `claude-jsonl` | structural fingerprint | sanitized 2.1.220 contract fixture | passed locally on macOS/Node 22 on 2026-08-09; repeatable with `npm run canary:real` |
 
-`wash-session doctor` probes the newest local session and reports the detected
+`/wash doctor` probes the newest local session and reports the detected
 version plus structural compatibility. A successful doctor result is necessary,
 not sufficient: the optional loader canary remains the vendor-authoritative test.
 Versions other than 2.1.220 are structurally accepted when their records match,

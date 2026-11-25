@@ -1,0 +1,48 @@
+name: Bug report
+description: Report a reproducible Wash failure without private session data.
+title: "[bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Do not paste private transcripts, credentials, or unredacted manifests. Use a minimal synthetic reproduction.
+  - type: input
+    id: version
+    attributes:
+      label: Wash version
+      placeholder: Output from /wash --version or the bundle manifest
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: OS, Node version, Claude Code version
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Synthetic reproduction
+      description: Include the exact command and a sanitized or generated fixture.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy confirmation
+      options:
+        - label: This report contains no private transcript, credential, or unredacted Wash artifact.
+          required: true

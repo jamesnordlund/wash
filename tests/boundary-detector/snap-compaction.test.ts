@@ -26,6 +26,7 @@ function baseOptions(overrides: Partial<WashOptions> = {}): WashOptions {
     strategy: "default",
     hints: {},
     input: "auto",
+    projectRoot: null,
     outputDir: ".claude/washes",
     dryRun: false,
     review: false,
@@ -41,10 +42,7 @@ function baseOptions(overrides: Partial<WashOptions> = {}): WashOptions {
 
 describe("detectBoundary — illegal ideal cut snaps to legal", () => {
   it("records snap_adjustment when the ideal preserve index splits a tool pair", async () => {
-    const transcript = parseJsonl(
-      loadFixture("ideal-illegal-boundary.jsonl"),
-      parserDeps,
-    );
+    const transcript = parseJsonl(loadFixture("ideal-illegal-boundary.jsonl"), parserDeps);
     // Force the onset onto the tool_result (index 2): ideal preserve = 1, which
     // splits tool pair (1,2) and must snap back to 0.
     const proposal = await new MockBackend({
@@ -53,12 +51,7 @@ describe("detectBoundary — illegal ideal cut snaps to legal", () => {
       ],
     }).analyze({ transcript, mode: "auto", hints: {}, repoState });
 
-    const decision = detectBoundary(
-      proposal,
-      transcript,
-      baseOptions(),
-      detectDeps,
-    );
+    const decision = detectBoundary(proposal, transcript, baseOptions(), detectDeps);
 
     expect(decision.snap_adjustment).not.toBeNull();
     expect(decision.snap_adjustment?.from_index).toBe(1);
@@ -69,10 +62,7 @@ describe("detectBoundary — illegal ideal cut snaps to legal", () => {
 
 describe("detectBoundary — post-contamination compaction flagged", () => {
   it("sets compaction_flag when a compaction record postdates the onset", async () => {
-    const transcript = parseJsonl(
-      loadFixture("post-contamination-compaction.jsonl"),
-      parserDeps,
-    );
+    const transcript = parseJsonl(loadFixture("post-contamination-compaction.jsonl"), parserDeps);
     expect(transcript.compactionIndices.length).toBeGreaterThanOrEqual(1);
 
     const proposal = await new HeuristicBackend().analyze({
@@ -81,12 +71,7 @@ describe("detectBoundary — post-contamination compaction flagged", () => {
       hints: {},
       repoState,
     });
-    const decision = detectBoundary(
-      proposal,
-      transcript,
-      baseOptions(),
-      detectDeps,
-    );
+    const decision = detectBoundary(proposal, transcript, baseOptions(), detectDeps);
 
     expect(decision.compaction_flag).not.toBeNull();
     // compaction record is at index 3, which postdates remove_from.
@@ -124,12 +109,7 @@ describe("detectBoundary — S4: compaction retained in the preserved prefix", (
       ],
     }).analyze({ transcript: t, mode: "auto", hints: {}, repoState });
 
-    const decision = detectBoundary(
-      proposal,
-      t,
-      baseOptions({ turn: 3 }),
-      detectDeps,
-    );
+    const decision = detectBoundary(proposal, t, baseOptions({ turn: 3 }), detectDeps);
 
     // preserve_through snaps to the last legal message (6); remove_from = 7.
     // Compaction at 4 is in the PRESERVED prefix (4 < 7) and postdates onset (4 > 2),
@@ -143,10 +123,7 @@ describe("detectBoundary — S4: compaction retained in the preserved prefix", (
 
 describe("detectBoundary — B2: no legal cut aborts cleanly", () => {
   it("throws WashAbort(no-clone-possible) when /wash is the first record", async () => {
-    const transcript = parseJsonl(
-      loadFixture("wash-at-index-0.jsonl"),
-      parserDeps,
-    );
+    const transcript = parseJsonl(loadFixture("wash-at-index-0.jsonl"), parserDeps);
     expect(transcript.washInvocationIndex).toBe(0);
 
     const proposal = await new MockBackend({ boundaryCandidates: [] }).analyze({

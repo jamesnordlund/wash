@@ -18,7 +18,9 @@ function run(command, args, options = {}) {
       child.kill("SIGTERM");
       reject(new Error(`${command} timed out after 120 seconds`));
     }, 120_000);
-    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
     child.stderr.on("data", (chunk) => {
       const text = String(chunk);
       stderr += text;
@@ -42,19 +44,23 @@ function run(command, args, options = {}) {
 }
 
 function schemaSummary(text) {
-  return text.trim().split("\n").map((line, index) => {
-    const record = JSON.parse(line);
-    const message = record.message && typeof record.message === "object"
-      ? Object.keys(record.message).sort()
-      : null;
-    return {
-      index,
-      type: record.type ?? null,
-      subtype: record.subtype ?? null,
-      keys: Object.keys(record).sort(),
-      message_keys: message,
-    };
-  });
+  return text
+    .trim()
+    .split("\n")
+    .map((line, index) => {
+      const record = JSON.parse(line);
+      const message =
+        record.message && typeof record.message === "object"
+          ? Object.keys(record.message).sort()
+          : null;
+      return {
+        index,
+        type: record.type ?? null,
+        subtype: record.subtype ?? null,
+        keys: Object.keys(record).sort(),
+        message_keys: message,
+      };
+    });
 }
 
 const project = await realpath(await mkdtemp(join(tmpdir(), "wash-real-canary-")));
@@ -62,39 +68,53 @@ let sessionDir = null;
 try {
   await mkdir(join(project, ".git"));
   const sourceSessionId = randomUUID();
-  const source = await run("claude", [
-    "--safe-mode",
-    "--session-id", sourceSessionId,
-    "-p",
-    "--tools", "",
-    "--strict-mcp-config",
-    "--disable-slash-commands",
-    "--no-chrome",
-    "--max-turns", "1",
-    "--output-format", "json",
-    "Create a session compatibility fixture. Reply only: compatibility source ready.",
-  ], { cwd: project });
+  const source = await run(
+    "claude",
+    [
+      "--safe-mode",
+      "--session-id",
+      sourceSessionId,
+      "-p",
+      "--tools",
+      "",
+      "--strict-mcp-config",
+      "--disable-slash-commands",
+      "--no-chrome",
+      "--max-turns",
+      "1",
+      "--output-format",
+      "json",
+      "Create a session compatibility fixture. Reply only: compatibility source ready.",
+    ],
+    { cwd: project },
+  );
   if (source.code !== 0) throw new Error(`source session failed: ${source.stderr}`);
 
   sessionDir = resolveProjectSessionDir(project, homedir());
   const sourcePath = join(sessionDir, `${sourceSessionId}.jsonl`);
   const sourceText = await readFile(sourcePath, "utf8");
 
-  const washed = await run(process.execPath, [
-    join(process.cwd(), "dist", "cli", "bin.js"),
-    "--input", sourcePath,
-    "--heuristics-only",
-    "--force",
-    "--turn", "1",
-    "--resume-smoke-test",
-  ], {
-    cwd: project,
-    reviewPrompts: true,
-  });
+  const washed = await run(
+    process.execPath,
+    [
+      join(process.cwd(), "dist", "cli", "bin.js"),
+      "--input",
+      sourcePath,
+      "--heuristics-only",
+      "--force",
+      "--turn",
+      "1",
+      "--resume-smoke-test",
+    ],
+    {
+      cwd: project,
+      reviewPrompts: true,
+    },
+  );
   if (washed.code !== 0) {
     throw new Error(
       `wash/resume canary failed (${washed.code}): ${washed.stderr}\n` +
-      `source schema summary: ${JSON.stringify(schemaSummary(sourceText), null, 2)}`,
+        `source schema summary: ${JSON.stringify(schemaSummary(sourceText), null, 2)}`,
     );
   }
   if (!/^claude --resume [0-9a-f-]+$/m.test(washed.stdout)) {

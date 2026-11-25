@@ -28,7 +28,9 @@ export function sampleOnset(proposal: AnalyzerProposal): number | null {
 
 /** Lower-median of a non-empty ascending array (stays an actual element). */
 function lowerMedian(sorted: number[]): number {
-  return sorted[Math.floor((sorted.length - 1) / 2)];
+  const value = sorted[Math.floor((sorted.length - 1) / 2)];
+  if (value === undefined) throw new Error("lowerMedian requires a non-empty array");
+  return value;
 }
 
 /**
@@ -42,25 +44,23 @@ export function clusterOnsets(
   position: (onset: number) => number = (onset) => onset,
 ): OnsetCluster[] {
   if (onsets.length === 0) return [];
-  const sorted = [...onsets].sort(
-    (a, b) => position(a) - position(b) || a - b,
-  );
-  const clusters: number[][] = [[sorted[0]]];
+  const sorted = [...onsets].sort((a, b) => position(a) - position(b) || a - b);
+  const clusters: number[][] = [[sorted[0]!]];
   for (let i = 1; i < sorted.length; i++) {
     const current = clusters[clusters.length - 1];
-    if (
-      position(sorted[i]) - position(current[current.length - 1]) > tau
-    ) {
-      clusters.push([sorted[i]]);
+    const onset = sorted[i];
+    if (!current || onset === undefined) continue;
+    const previous = current[current.length - 1];
+    if (previous === undefined) continue;
+    if (position(onset) - position(previous) > tau) {
+      clusters.push([onset]);
     } else {
-      current.push(sorted[i]);
+      current.push(onset);
     }
   }
   return clusters.map((onsets) => ({
     onsets,
-    representative: lowerMedian(
-      [...onsets].sort((a, b) => position(a) - position(b) || a - b),
-    ),
+    representative: lowerMedian([...onsets].sort((a, b) => position(a) - position(b) || a - b)),
   }));
 }
 
@@ -71,12 +71,11 @@ export function clusterOnsets(
  */
 export function consensusCluster(clusters: OnsetCluster[]): OnsetCluster | null {
   if (clusters.length === 0) return null;
-  let best = clusters[0];
+  let best = clusters[0]!;
   for (const c of clusters.slice(1)) {
     if (
       c.onsets.length > best.onsets.length ||
-      (c.onsets.length === best.onsets.length &&
-        c.representative < best.representative)
+      (c.onsets.length === best.onsets.length && c.representative < best.representative)
     ) {
       best = c;
     }
@@ -99,12 +98,11 @@ export async function mapPool<T, R>(
     for (;;) {
       const i = next++;
       if (i >= items.length) return;
-      results[i] = await task(items[i], i);
+      results[i] = await task(items[i]!, i);
     }
   };
-  const workers = Array.from(
-    { length: Math.min(Math.max(1, limit), items.length) },
-    () => worker(),
+  const workers = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, () =>
+    worker(),
   );
   await Promise.all(workers);
   return results;

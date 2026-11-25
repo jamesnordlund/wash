@@ -1,9 +1,14 @@
+import { createRequire } from "node:module";
 import type { WashMode, WashOptions } from "../core/index.js";
 import { UsageError } from "../core/index.js";
 
 export { UsageError };
 
-export const VERSION = "0.1.1";
+const require = createRequire(import.meta.url);
+const packageJson = require("../../package.json") as { version: string };
+
+/** The repository or bundled-skill package is the single version source. */
+export const VERSION = packageJson.version;
 
 function defaults(): WashOptions {
   return {
@@ -12,6 +17,7 @@ function defaults(): WashOptions {
     strategy: "default",
     hints: {},
     input: "auto",
+    projectRoot: null,
     outputDir: ".claude/washes",
     dryRun: false,
     review: true,
@@ -34,11 +40,19 @@ export const MAX_SAMPLES = 5;
  * Returns both the raw pre-clamp value and the clamped value so `run` can decide
  * whether to print the clamp notice without re-parsing argv.
  */
-function parseSamples(flag: string, value: string): { raw: number; clamped: number } {
-  const n = Number.parseInt(value, 10);
-  if (Number.isNaN(n) || n < 1) {
+function parsePositiveInteger(flag: string, value: string): number {
+  if (!/^[1-9]\d*$/.test(value)) {
     throw new UsageError(`${flag} must be a positive integer (got "${value}")`);
   }
+  const n = Number(value);
+  if (!Number.isSafeInteger(n)) {
+    throw new UsageError(`${flag} must be a safe positive integer (got "${value}")`);
+  }
+  return n;
+}
+
+function parseSamples(flag: string, value: string): { raw: number; clamped: number } {
+  const n = parsePositiveInteger(flag, value);
   return { raw: n, clamped: Math.min(n, MAX_SAMPLES) };
 }
 
@@ -57,19 +71,11 @@ function parseMode(value: string): WashMode {
 }
 
 function parseTurn(value: string): number {
-  const n = Number.parseInt(value, 10);
-  if (Number.isNaN(n) || n < 1) {
-    throw new UsageError(`--turn must be a positive integer (got "${value}")`);
-  }
-  return n;
+  return parsePositiveInteger("--turn", value);
 }
 
 function parseTokenCap(value: string): number {
-  const n = Number.parseInt(value, 10);
-  if (Number.isNaN(n) || n < 1) {
-    throw new UsageError(`--token-cap must be a positive integer (got "${value}")`);
-  }
-  return n;
+  return parsePositiveInteger("--token-cap", value);
 }
 
 /**
@@ -82,7 +88,7 @@ export function parseArgs(argv: string[]): WashOptions {
   const positionals: string[] = [];
 
   for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
+    const arg = argv[i]!;
     switch (arg) {
       case "--mode":
         opts.mode = parseMode(requireValue(arg, argv[++i]));
@@ -116,6 +122,9 @@ export function parseArgs(argv: string[]): WashOptions {
         break;
       case "--input":
         opts.input = requireValue(arg, argv[++i]);
+        break;
+      case "--project-root":
+        opts.projectRoot = requireValue(arg, argv[++i]);
         break;
       case "--output-dir":
         opts.outputDir = requireValue(arg, argv[++i]);
@@ -180,7 +189,6 @@ export const HELP_TEXT = `wash-session [subcommand] [flags]
 Prefix-preserving Claude Code session surgery (/wash).
 
 Subcommands:
-  install [--force]             install .claude/commands/wash.md in this project
   doctor                        check Claude, session location, and adapter compatibility
 
 Mode & boundary:
@@ -199,6 +207,7 @@ Hints (semantic, non-exact):
 
 I/O & flow:
   --input <auto|path>           source selection (default: auto)
+  --project-root <dir>          explicit owner for repo state and Wash artifacts
   --output-dir <dir>            in-project manifest dir (default: .claude/washes)
   --dry-run                     analyze + show; write nothing
   --review                      retained compatibility flag; review is mandatory

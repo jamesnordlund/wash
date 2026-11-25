@@ -5,6 +5,36 @@ All notable changes to `wash-session` (`/wash`) are documented here.
 This project is experimental pre-alpha software. The format is loosely based on
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+## [0.1.2] — 2026-08-09
+
+### Added
+
+- A relocatable Claude Code skill bundle with an allowlisted runtime, manifest
+  schema, build metadata, SHA-256 inventory, safe personal/project installer,
+  and installed-layout smoke test.
+- Validated project-root inference, an explicit `--project-root` override, a
+  durable manifest v0.3 JSON Schema, strict TypeScript and lint/format gates,
+  and a standalone fixture-evaluation workstream with versioned labels and
+  explicitly provisional beta criteria.
+- Pinned CI and CodeQL workflows, Dependabot configuration, contribution and
+  support policies, issue/PR templates, and a repository-hardening workflow.
+
+### Changed
+
+- Node.js 22 is now the minimum supported runtime, and CI covers Node.js 22 and
+  Node.js 24 on Linux, macOS, and Windows.
+- Repository, backup, manifest, and ignore-hygiene operations now share one
+  canonical project root, including from Git subdirectory invocations.
+- Numeric flags require complete safe positive integers, and the helper version
+  is read from package metadata rather than duplicated in source.
+
+### Removed
+
+- npm publication/linking and the legacy `.claude/commands/wash.md` installation
+  model. `/wash` is now distributed only as `.claude/skills/wash`.
+
 ## [0.1.1] — 2026-08-09
 
 ### Safety and compatibility hardening
@@ -85,8 +115,8 @@ This project is experimental pre-alpha software. The format is loosely based on
 
 - **Model backend made functional.** The headless `claude -p` model backend is
   now the default when `claude` is on `PATH`, with automatic heuristic fallback
-  otherwise. The model *classifies* where contamination begins; a deterministic
-  detector *decides* the cut.
+  otherwise. The model _classifies_ where contamination begins; a deterministic
+  detector _decides_ the cut.
 - **Consequence-aware confidence calibration.** Confidence is now a function of
   the cut's consequence — logical-turn, user-turn, and estimated-token impact,
   plus corroboration, margin, and hint agreement — not just the loudest signal.

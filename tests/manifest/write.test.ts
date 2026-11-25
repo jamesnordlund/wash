@@ -51,10 +51,14 @@ describe("writeManifest — filenames + content", () => {
     const ready = JSON.parse(await readFile(readyPath, "utf8"));
     expect(ready.manifest).toBe(basename(jsonPath));
     expect(ready.manifest_sha256).toBe(
-      createHash("sha256").update(await readFile(jsonPath)).digest("hex"),
+      createHash("sha256")
+        .update(await readFile(jsonPath))
+        .digest("hex"),
     );
     expect(ready.markdown_sha256).toBe(
-      createHash("sha256").update(await readFile(mdPath)).digest("hex"),
+      createHash("sha256")
+        .update(await readFile(mdPath))
+        .digest("hex"),
     );
 
     const entries = await readdir(dir);

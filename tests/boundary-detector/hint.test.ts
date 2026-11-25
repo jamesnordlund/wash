@@ -15,6 +15,7 @@ function baseOptions(overrides: Partial<WashOptions> = {}): WashOptions {
     strategy: "default",
     hints: {},
     input: "auto",
+    projectRoot: null,
     outputDir: ".claude/washes",
     dryRun: false,
     review: false,
@@ -55,12 +56,7 @@ describe("detectBoundary — a semantic hint shifts the boundary", () => {
       repoState,
     });
 
-    const noHint = detectBoundary(
-      noHintProposal,
-      transcript,
-      baseOptions(),
-      detectDeps,
-    );
+    const noHint = detectBoundary(noHintProposal, transcript, baseOptions(), detectDeps);
     const withHint = detectBoundary(
       hintProposal,
       transcript,
@@ -68,19 +64,25 @@ describe("detectBoundary — a semantic hint shifts the boundary", () => {
       detectDeps,
     );
 
-    expect(withHint.preserve_through.message_index).not.toBe(
-      noHint.preserve_through.message_index,
-    );
+    expect(withHint.preserve_through.message_index).not.toBe(noHint.preserve_through.message_index);
     expect(withHint.strategy).toBe("hinted");
   });
 
   it("applies keep/avoid constraints deterministically after analyzer output", () => {
     const transcript = parseJsonl(loadFixture("unresolved.jsonl"), parserDeps);
     const proposal = {
-      verifiedFacts: [], userInstructions: [], agentSpeculation: [],
-      failedHypotheses: [], refutedHypotheses: [], toolObservations: [],
-      testResults: [], codeEdits: [], revertedEdits: [], openQuestions: [],
-      negativeConstraints: [], relevantFiles: [],
+      verifiedFacts: [],
+      userInstructions: [],
+      agentSpeculation: [],
+      failedHypotheses: [],
+      refutedHypotheses: [],
+      toolObservations: [],
+      testResults: [],
+      codeEdits: [],
+      revertedEdits: [],
+      openQuestions: [],
+      negativeConstraints: [],
+      relevantFiles: [],
       resolutionEvidence: { resolved: false, evidence: [] },
       boundaryCandidates: [
         { idealIndex: 1, confidence: "high" as const, summary: "model", evidence: ["model"] },
@@ -108,10 +110,18 @@ describe("detectBoundary — a semantic hint shifts the boundary", () => {
   it("lets since/after establish a boundary when the analyzer has no onset", () => {
     const transcript = parseJsonl(loadFixture("unresolved.jsonl"), parserDeps);
     const emptyProposal = {
-      verifiedFacts: [], userInstructions: [], agentSpeculation: [],
-      failedHypotheses: [], refutedHypotheses: [], toolObservations: [],
-      testResults: [], codeEdits: [], revertedEdits: [], openQuestions: [],
-      negativeConstraints: [], relevantFiles: [],
+      verifiedFacts: [],
+      userInstructions: [],
+      agentSpeculation: [],
+      failedHypotheses: [],
+      refutedHypotheses: [],
+      toolObservations: [],
+      testResults: [],
+      codeEdits: [],
+      revertedEdits: [],
+      openQuestions: [],
+      negativeConstraints: [],
+      relevantFiles: [],
       resolutionEvidence: { resolved: false, evidence: [] },
       boundaryCandidates: [],
     };

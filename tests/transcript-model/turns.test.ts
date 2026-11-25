@@ -40,10 +40,10 @@ describe("buildLogicalTurns + turnToRecordBoundary", () => {
   });
 
   it("throws UsageError when --turn N exceeds the logical turn count (B1)", () => {
-    const records = [
-      rec({ type: "user" }),
-      rec({ type: "assistant" }),
-    ].map((r, i) => ({ ...r, index: i }));
+    const records = [rec({ type: "user" }), rec({ type: "assistant" })].map((r, i) => ({
+      ...r,
+      index: i,
+    }));
     const t = transcript(records, { logicalTurns: buildLogicalTurns(records) });
 
     expect(() => turnToRecordBoundary(t, 999)).toThrow(UsageError);
@@ -100,19 +100,14 @@ describe("buildSidechainSpans", () => {
       rec({ type: "assistant" }),
     ].map((r, i) => ({ ...r, index: i }));
 
-    expect(buildSidechainSpans(records)).toEqual([
-      { startIndex: 1, endIndex: 3 },
-    ]);
+    expect(buildSidechainSpans(records)).toEqual([{ startIndex: 1, endIndex: 3 }]);
   });
 
   it("closes a trailing sidechain span at records.length", () => {
-    const records = [
-      rec({ type: "user" }),
-      rec({ type: "assistant", isSidechain: true }),
-    ].map((r, i) => ({ ...r, index: i }));
+    const records = [rec({ type: "user" }), rec({ type: "assistant", isSidechain: true })].map(
+      (r, i) => ({ ...r, index: i }),
+    );
 
-    expect(buildSidechainSpans(records)).toEqual([
-      { startIndex: 1, endIndex: 2 },
-    ]);
+    expect(buildSidechainSpans(records)).toEqual([{ startIndex: 1, endIndex: 2 }]);
   });
 });

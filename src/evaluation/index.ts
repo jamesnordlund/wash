@@ -36,9 +36,7 @@ export interface EvaluationMetrics {
 }
 
 function mean(values: number[]): number {
-  return values.length > 0
-    ? values.reduce((sum, value) => sum + value, 0) / values.length
-    : 0;
+  return values.length > 0 ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
 }
 
 /** Reduce held-out labels without collapsing destructive early and late errors. */
@@ -94,14 +92,12 @@ export function evaluatePredictions(
     acceptableBoundaries,
     meanEarlyErrorTurns,
     meanLateErrorTurns,
-    asymmetricBoundaryLoss:
-      weights.early * meanEarlyErrorTurns + weights.late * meanLateErrorTurns,
+    asymmetricBoundaryLoss: weights.early * meanEarlyErrorTurns + weights.late * meanLateErrorTurns,
     unsupportedFactRate: totalClaims > 0 ? unsupportedClaims / totalClaims : 0,
     boundaryChangeRate: labels.length > 0 ? boundaryChanges / labels.length : 0,
     tailChangeRate: labels.length > 0 ? tailChanges / labels.length : 0,
-    realResumeSuccessRate: resumes.length > 0
-      ? resumes.filter(Boolean).length / resumes.length
-      : null,
+    realResumeSuccessRate:
+      resumes.length > 0 ? resumes.filter(Boolean).length / resumes.length : null,
     meanLatencyMs: latencies.length > 0 ? mean(latencies) : null,
     meanCostUsd: costs.length > 0 ? mean(costs) : null,
   };

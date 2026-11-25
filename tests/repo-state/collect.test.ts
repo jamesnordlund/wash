@@ -41,8 +41,7 @@ describe("collectRepoState — real temp git repo", () => {
 
   beforeAll(() => {
     repoDir = mkdtempSync(join(tmpdir(), "wash-git-"));
-    const git = (args: string[]) =>
-      execFileSync("git", args, { cwd: repoDir, stdio: "ignore" });
+    const git = (args: string[]) => execFileSync("git", args, { cwd: repoDir, stdio: "ignore" });
     git(["init", "-q"]);
     git(["config", "user.email", "test@example.com"]);
     git(["config", "user.name", "Test"]);

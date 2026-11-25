@@ -1,9 +1,5 @@
 import type { Logger } from "../core/index.js";
-import type {
-  ParsedTranscript,
-  RecordType,
-  TranscriptRecord,
-} from "../transcript-model/index.js";
+import type { ParsedTranscript, RecordType, TranscriptRecord } from "../transcript-model/index.js";
 import {
   buildLogicalTurns,
   buildSidechainSpans,
@@ -57,13 +53,10 @@ function splitRawLines(text: string): string[] {
   return lines;
 }
 
-function findWashInvocationIndex(
-  records: TranscriptRecord[],
-  markers: Set<number>,
-): number | null {
+function findWashInvocationIndex(records: TranscriptRecord[], markers: Set<number>): number | null {
   let wi: number | null = null;
   for (let i = records.length - 1; i >= 0; i--) {
-    if (records[i].isMessage && !markers.has(i)) {
+    if (records[i]?.isMessage && !markers.has(i)) {
       break;
     }
     if (markers.has(i)) {

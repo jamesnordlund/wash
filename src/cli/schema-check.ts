@@ -9,12 +9,8 @@ import type { ParsedTranscript } from "../transcript-model/index.js";
  * run's own activity and are excluded unconditionally; unknown records in the
  * untouched prefix (`< removeFrom`) are tolerated and copied verbatim downstream.
  */
-export function modifiedRegionSchemaCheck(
-  transcript: ParsedTranscript,
-  removeFrom: number,
-): void {
-  const upper =
-    transcript.washInvocationIndex ?? transcript.records.length;
+export function modifiedRegionSchemaCheck(transcript: ParsedTranscript, removeFrom: number): void {
+  const upper = transcript.washInvocationIndex ?? transcript.records.length;
   for (let i = removeFrom; i < upper; i++) {
     const record = transcript.records[i];
     if (record !== undefined && record.type === "unknown") {

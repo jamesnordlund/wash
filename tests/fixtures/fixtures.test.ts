@@ -8,9 +8,7 @@ describe("JSONL fixtures parse and carry their structural marker", () => {
   it("user-correction: a user record matches the correction pattern", () => {
     const t = parseJsonl(loadFixture("user-correction.jsonl"), deps);
     expect(t.records).toHaveLength(4);
-    const texts = t.records
-      .filter((r) => r.type === "user")
-      .map((r) => JSON.stringify(r.parsed));
+    const texts = t.records.filter((r) => r.type === "user").map((r) => JSON.stringify(r.parsed));
     expect(texts.some((s) => /that's wrong/i.test(s))).toBe(true);
     expect(t.washInvocationIndex).toBeNull();
   });
@@ -32,9 +30,7 @@ describe("JSONL fixtures parse and carry their structural marker", () => {
   it("late-sustained-degradation: an early blip then a late repeated failed loop", () => {
     const t = parseJsonl(loadFixture("late-sustained-degradation.jsonl"), deps);
     expect(t.toolPairs.length).toBeGreaterThanOrEqual(2);
-    const errors = t.records.filter(
-      (r) => r.toolResultIds.length > 0 && /error/i.test(r.raw),
-    );
+    const errors = t.records.filter((r) => r.toolResultIds.length > 0 && /error/i.test(r.raw));
     expect(errors.length).toBeGreaterThanOrEqual(2);
   });
 

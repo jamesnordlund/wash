@@ -34,4 +34,27 @@ describe("--dry-run writes nothing", () => {
     await cleanIn();
     await cleanCwd();
   });
+  it.each(["--dry-run", "--review"])(
+    "aborts before preview or staging with cap 1 (%s)",
+    async (flag) => {
+      const { dir, originalPath, cleanup } = await stageInput("user-correction.jsonl");
+      const cwd = join(dir, "project");
+      const deps = baseDeps(cwd);
+      deps.confirmReview = vi.fn().mockResolvedValue(true);
+      const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+      try {
+        const args = ["--input", originalPath, "--force", "--token-cap", "1", flag];
+        expect(await run(args, deps)).toBe(3);
+        const logs = deps.lines.join("\n");
+        expect(logs).toMatch(/minimum message exceeds token cap \(\d+ > 1\)/);
+        expect(logs).not.toMatch(/proposed (?:replacement )?tail|review: confirm/);
+        expect(deps.confirmReview).not.toHaveBeenCalled();
+        expect(stdout).not.toHaveBeenCalled();
+        expect(await readdir(cwd)).toEqual(["sess.jsonl"]);
+      } finally {
+        stdout.mockRestore();
+        await cleanup();
+      }
+    },
+  );
 });

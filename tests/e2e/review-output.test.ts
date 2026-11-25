@@ -22,9 +22,7 @@ describe("--review output snapshot", () => {
       negativeConstraints: ["rewriting instead of renaming"],
     });
 
-    const spy = vi
-      .spyOn(process.stdout, "write")
-      .mockImplementation(() => true);
+    const spy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
     const code = await run(["--input", originalPath, "--heuristics-only", "--review"], deps);
     spy.mockRestore();
 

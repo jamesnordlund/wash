@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { generateTail } from "../../src/replacement-tail/index.js";
-import { proposal, decision, failedPathClause, tailDeps } from "./helpers.js";
+import { applyTailReview, generateTail } from "../../src/replacement-tail/index.js";
+import { proposal, failedPathClause, tailDeps } from "./helpers.js";
 
 function bigProposal() {
   const many = (n: number, prefix: string) =>
@@ -20,10 +20,9 @@ function bigProposal() {
 }
 
 describe("token cap enforcement", () => {
-  it("a very large tail is hard-capped to <= cap", () => {
+  it("fits a very large tail within the cap", () => {
     const cap = 130;
     const tail = generateTail(
-      decision(),
       bigProposal(),
       failedPathClause(["src/big.ts"]),
       "open",
@@ -35,7 +34,6 @@ describe("token cap enforcement", () => {
   it("preserves the skeleton, reconciliation clause, and next-action under cap", () => {
     const cap = 130;
     const tail = generateTail(
-      decision(),
       bigProposal(),
       failedPathClause(["src/big.ts"]),
       "open",
@@ -50,9 +48,34 @@ describe("token cap enforcement", () => {
     expect(tail.syntheticUserMessage).toContain("Please re-evaluate from this point");
   });
 
+  it("accepts the exact minimum and rejects a cap one token smaller", () => {
+    const clause = failedPathClause(["src/big.ts"]);
+    const minimum = generateTail(proposal(), clause, "open", tailDeps());
+    const build = (cap: number) => generateTail(bigProposal(), clause, "open", tailDeps(cap));
+    const cap = minimum.tokenEstimate;
+    expect(build(cap).syntheticUserMessage).toBe(minimum.syntheticUserMessage);
+    expect(() => build(cap - 1)).toThrow(`minimum message exceeds token cap (${cap} > ${cap - 1})`);
+  });
+
+  it("fits whole entries and never backfills after a drop", () => {
+    const build = (facts: string[], cap = 800) =>
+      generateTail(
+        proposal({ verifiedFacts: facts.map((text) => ({ text, recordIndex: 2 })) }),
+        failedPathClause([]),
+        "open",
+        tailDeps(cap),
+      );
+    const cap = build(["visible fact"]).tokenEstimate;
+    const tail = build(["visible fact", "hidden fact", "third fact", "section overflow"], cap);
+    expect(tail.tokenEstimate).toBe(cap);
+    expect(tail.claims.map(({ text }) => text)).toEqual(["visible fact"]);
+    const approved = applyTailReview(tail, [{ claimId: tail.claims[0].id, text: null }], cap);
+    expect(approved.claims).toEqual([]);
+    expect(approved.syntheticUserMessage).toBe(build([]).syntheticUserMessage);
+  });
+
   it("does not truncate a small tail", () => {
     const tail = generateTail(
-      decision(),
       proposal({ verifiedFacts: [{ text: "a fact", recordIndex: 2 }] }),
       failedPathClause(["src/x.ts"]),
       "open",

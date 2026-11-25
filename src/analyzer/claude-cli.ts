@@ -35,10 +35,7 @@ export interface ClaudeProcessResult {
  * tests so the suite never spawns a real `claude`. `args` is an argument array
  * (no shell string — command-injection defense).
  */
-export type RunClaudeProcess = (
-  args: string[],
-  prompt: string,
-) => Promise<ClaudeProcessResult>;
+export type RunClaudeProcess = (args: string[], prompt: string) => Promise<ClaudeProcessResult>;
 
 const CLAUDE_TIMEOUT_MS = 60000;
 
@@ -47,19 +44,32 @@ const CLAUDE_TIMEOUT_MS = 60000;
  * customization knobs. `--safe-mode` is the primary isolation boundary; this
  * allowlist prevents a hostile inherited environment from weakening it.
  */
-export function safeClaudeEnvironment(
-  source: NodeJS.ProcessEnv,
-): NodeJS.ProcessEnv {
+export function safeClaudeEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const exact = new Set([
-    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMP", "TEMP",
-    "LANG", "LC_ALL", "TERM", "COLORTERM", "CI", "NO_COLOR",
-    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS",
-    "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "LANG",
+    "LC_ALL",
+    "TERM",
+    "COLORTERM",
+    "CI",
+    "NO_COLOR",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "SSL_CERT_FILE",
+    "NODE_EXTRA_CA_CERTS",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
     "CLAUDE_CODE_USE_FOUNDRY",
   ]);
-  const providerPrefixes = [
-    "ANTHROPIC_", "AWS_", "GOOGLE_", "CLOUD_ML_", "VERTEX_", "AZURE_",
-  ];
+  const providerPrefixes = ["ANTHROPIC_", "AWS_", "GOOGLE_", "CLOUD_ML_", "VERTEX_", "AZURE_"];
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(source)) {
     if (
@@ -91,11 +101,12 @@ export const systemRunClaudeProcess: RunClaudeProcess = async (args, prompt) => 
           resolve({
             stdout: stdout?.toString() ?? "",
             stderr: stderr?.toString() ?? "",
-            code: error && typeof (error as { code?: unknown }).code === "number"
-              ? ((error as { code: number }).code)
-              : error
-                ? 1
-                : 0,
+            code:
+              error && typeof (error as { code?: unknown }).code === "number"
+                ? (error as { code: number }).code
+                : error
+                  ? 1
+                  : 0,
           });
         },
       );
@@ -209,9 +220,9 @@ function looksLikeProposal(value: unknown): value is Record<string, unknown> {
 
 /**
  * Extract a proposal object from realistic CLI output. Parses the outer
- * envelope; if that fails the whole stdout is treated as candidate text. The
- * model's answer lives in `result` (real shape); `content`/`text`/`output` are
- * tolerated too, each as a string, an array of text blocks, or a nested object.
+ * envelope; if that fails the whole stdout is treated as candidate text.
+ * Successful structured replies carry the proposal in `structured_output`.
+ * Legacy replies can use `result`, `content`, `text`, or `output`.
  * Candidate strings are salvaged via `parseLooseJson`. Never throws.
  */
 function extractPayload(stdout: string): unknown | null {
@@ -222,12 +233,23 @@ function extractPayload(stdout: string): unknown | null {
     return parseLooseJson(stdout);
   }
 
-  if (looksLikeProposal(outer)) return outer;
   if (outer === null || typeof outer !== "object") {
     return parseLooseJson(stdout);
   }
 
   const obj = outer as Record<string, unknown>;
+  if ("structured_output" in obj) {
+    return obj.type === "result" && obj.subtype === "success" && obj.is_error === false
+      ? obj.structured_output
+      : null;
+  }
+  if (
+    obj.is_error === true ||
+    (obj.type === "result" && "subtype" in obj && obj.subtype !== "success")
+  ) {
+    return null;
+  }
+  if (looksLikeProposal(outer)) return outer;
   for (const key of ["result", "content", "text", "output"]) {
     const inner = obj[key];
     if (typeof inner === "string") {
@@ -264,16 +286,17 @@ function toProposal(payload: unknown): AnalyzerProposal | null {
         : "medium";
     const evidence = Array.isArray(cc.evidence)
       ? (cc.evidence.filter((e) => typeof e === "string") as string[])
-          .slice(0, 12).map((item) => item.slice(0, 2000))
+          .slice(0, 12)
+          .map((item) => item.slice(0, 2000))
       : [];
     const signalClasses = Array.isArray(cc.signalClasses)
       ? (cc.signalClasses.filter((e) => typeof e === "string") as string[])
-          .slice(0, 12).map((item) => item.slice(0, 100))
+          .slice(0, 12)
+          .map((item) => item.slice(0, 100))
       : [];
     // Calibration fields (design per-backend mapping): strength from the model's
     // own confidence label; support from explicit distinct signal classes.
-    const strength =
-      confidence === "high" ? 0.9 : confidence === "medium" ? 0.6 : 0.3;
+    const strength = confidence === "high" ? 0.9 : confidence === "medium" ? 0.6 : 0.3;
     candidates.push({
       idealIndex: cc.idealIndex as number,
       confidence,
@@ -287,8 +310,10 @@ function toProposal(payload: unknown): AnalyzerProposal | null {
 
   const strings = (v: unknown): string[] =>
     Array.isArray(v)
-      ? v.filter((item): item is string => typeof item === "string")
-          .slice(0, 50).map((item) => item.slice(0, 4000))
+      ? v
+          .filter((item): item is string => typeof item === "string")
+          .slice(0, 50)
+          .map((item) => item.slice(0, 4000))
       : [];
   const classified = (v: unknown): ClassifiedItem[] => {
     if (!Array.isArray(v)) return [];
@@ -296,11 +321,15 @@ function toProposal(payload: unknown): AnalyzerProposal | null {
       if (item === null || typeof item !== "object") return [];
       const value = item as Record<string, unknown>;
       if (typeof value.text !== "string" || !Number.isInteger(value.recordIndex)) return [];
-      return [{
-        text: value.text.slice(0, 4000),
-        recordIndex: value.recordIndex as number,
-        ...(typeof value.evidence === "string" ? { evidence: value.evidence.slice(0, 4000) } : {}),
-      }];
+      return [
+        {
+          text: value.text.slice(0, 4000),
+          recordIndex: value.recordIndex as number,
+          ...(typeof value.evidence === "string"
+            ? { evidence: value.evidence.slice(0, 4000) }
+            : {}),
+        },
+      ];
     });
   };
   const testResults = (v: unknown): AnalyzerProposal["testResults"] => {
@@ -312,12 +341,15 @@ function toProposal(payload: unknown): AnalyzerProposal | null {
         typeof value.command !== "string" ||
         !Number.isInteger(value.recordIndex) ||
         (value.result !== "pass" && value.result !== "fail" && value.result !== "unknown")
-      ) return [];
-      return [{
-        command: value.command.slice(0, 4000),
-        result: value.result,
-        recordIndex: value.recordIndex as number,
-      }];
+      )
+        return [];
+      return [
+        {
+          command: value.command.slice(0, 4000),
+          result: value.result,
+          recordIndex: value.recordIndex as number,
+        },
+      ];
     });
   };
   return {
@@ -343,7 +375,7 @@ function toProposal(payload: unknown): AnalyzerProposal | null {
             recordIndices: Array.isArray(
               (p.resolutionEvidence as { recordIndices?: unknown }).recordIndices,
             )
-              ? ((p.resolutionEvidence as { recordIndices: unknown[] }).recordIndices)
+              ? (p.resolutionEvidence as { recordIndices: unknown[] }).recordIndices
                   .filter((item): item is number => Number.isInteger(item) && (item as number) >= 0)
                   .slice(0, 20)
               : [],
@@ -425,10 +457,19 @@ export const ANALYZER_JSON_SCHEMA = {
     },
   },
   required: [
-    "boundaryCandidates", "verifiedFacts", "userInstructions",
-    "agentSpeculation", "failedHypotheses", "refutedHypotheses",
-    "toolObservations", "testResults", "codeEdits", "revertedEdits",
-    "openQuestions", "negativeConstraints", "relevantFiles",
+    "boundaryCandidates",
+    "verifiedFacts",
+    "userInstructions",
+    "agentSpeculation",
+    "failedHypotheses",
+    "refutedHypotheses",
+    "toolObservations",
+    "testResults",
+    "codeEdits",
+    "revertedEdits",
+    "openQuestions",
+    "negativeConstraints",
+    "relevantFiles",
     "resolutionEvidence",
   ],
   additionalProperties: false,
@@ -438,14 +479,18 @@ export function analyzerClaudeArgs(): string[] {
   return [
     "--safe-mode",
     "-p",
-    "--tools", "",
+    "--tools",
+    "",
     "--strict-mcp-config",
     "--disable-slash-commands",
     "--no-session-persistence",
     "--no-chrome",
-    "--max-turns", "1",
-    "--output-format", "json",
-    "--json-schema", JSON.stringify(ANALYZER_JSON_SCHEMA),
+    "--max-turns",
+    "1",
+    "--output-format",
+    "json",
+    "--json-schema",
+    JSON.stringify(ANALYZER_JSON_SCHEMA),
   ];
 }
 
@@ -509,7 +554,10 @@ function hintBlock(input: AnalyzerInput): string {
 
 function tokenize(text: string): Set<string> {
   return new Set(
-    text.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 2),
+    text
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((word) => word.length > 2),
   );
 }
 
@@ -542,7 +590,7 @@ function evenlyChoose<T>(items: T[], limit: number): T[] {
   if (limit <= 1) return [items.at(-1) as T];
   const chosen: T[] = [];
   for (let i = 0; i < limit; i++) {
-    chosen.push(items[Math.round((i * (items.length - 1)) / (limit - 1))]);
+    chosen.push(items[Math.round((i * (items.length - 1)) / (limit - 1))]!);
   }
   return chosen;
 }
@@ -559,32 +607,38 @@ function buildCoarseOverview(input: AnalyzerInput): string {
     if (wi >= 0) important.add(wi);
   }
   for (const index of hintMatchIndices(input)) {
-    const wi = allWindows.findIndex(
-      (window) => index >= window.start && index < window.end,
-    );
+    const wi = allWindows.findIndex((window) => index >= window.start && index < window.end);
     if (wi >= 0) important.add(wi);
   }
   important.add(allWindows.length - 1);
 
   const windowLimit = Math.max(1, Math.floor(MAX_CONTENT_CHARS / 150));
   const selected = new Set(
-    evenlyChoose(allWindows.map((_window, i) => i), windowLimit),
+    evenlyChoose(
+      allWindows.map((_window, i) => i),
+      windowLimit,
+    ),
   );
   for (const i of important) selected.add(i);
-  const chosen = [...selected].sort((a, b) => a - b).map((i) => allWindows[i]);
+  const chosen = [...selected]
+    .sort((a, b) => a - b)
+    .flatMap((i) => (allWindows[i] ? [allWindows[i]] : []));
   const perLine = Math.max(70, Math.floor(MAX_CONTENT_CHARS / chosen.length) - 1);
 
-  return chosen.map((window) => {
-    const records = input.transcript.records.slice(window.start, window.end);
-    const signalLabels = signals
-      .filter((signal) => signal.recordIndex >= window.start && signal.recordIndex < window.end)
-      .map((signal) => `${signal.kind}@${signal.recordIndex}`)
-      .join(",") || "none";
-    const first = records.find((record) => snippet(record) !== "");
-    const last = [...records].reverse().find((record) => snippet(record) !== "");
-    const line = `#${window.start}..${window.end - 1} window signals=${signalLabels}; first=${first ? snippet(first) : "(none)"}; last=${last ? snippet(last) : "(none)"}`;
-    return compact(line, perLine);
-  }).join("\n");
+  return chosen
+    .map((window) => {
+      const records = input.transcript.records.slice(window.start, window.end);
+      const signalLabels =
+        signals
+          .filter((signal) => signal.recordIndex >= window.start && signal.recordIndex < window.end)
+          .map((signal) => `${signal.kind}@${signal.recordIndex}`)
+          .join(",") || "none";
+      const first = records.find((record) => snippet(record) !== "");
+      const last = [...records].reverse().find((record) => snippet(record) !== "");
+      const line = `#${window.start}..${window.end - 1} window signals=${signalLabels}; first=${first ? snippet(first) : "(none)"}; last=${last ? snippet(last) : "(none)"}`;
+      return compact(line, perLine);
+    })
+    .join("\n");
 }
 
 function buildRecordContent(input: AnalyzerInput, focusIndices?: number[]): string {
@@ -606,20 +660,25 @@ function buildRecordContent(input: AnalyzerInput, focusIndices?: number[]): stri
   const maxLines = Math.max(1, Math.floor(MAX_CONTENT_CHARS / (SNIPPET_CHARS + 40)));
   if (indices.length > maxLines) {
     const essential = new Set(
-      [...(focusIndices ?? []), ...hintMatchIndices(input), records.length - 1]
-        .filter((index) => index >= 0 && index < records.length),
+      [...(focusIndices ?? []), ...hintMatchIndices(input), records.length - 1].filter(
+        (index) => index >= 0 && index < records.length,
+      ),
     );
     const remaining = Math.max(1, maxLines - essential.size);
-    indices = [...new Set([...evenlyChoose(indices, remaining), ...essential])]
-      .sort((a, b) => a - b);
+    indices = [...new Set([...evenlyChoose(indices, remaining), ...essential])].sort(
+      (a, b) => a - b,
+    );
   }
   const perLine = Math.max(80, Math.floor(MAX_CONTENT_CHARS / indices.length) - 1);
-  return indices.map((i) => {
-    const rec = records[i];
-    const role = recordRole(rec);
-    const label = role ? `${rec.type}/${role}` : rec.type;
-    return compact(`#${rec.index} ${label}: ${snippet(rec)}`, perLine);
-  }).join("\n");
+  return indices
+    .map((i) => {
+      const rec = records[i];
+      if (!rec) return "";
+      const role = recordRole(rec);
+      const label = role ? `${rec.type}/${role}` : rec.type;
+      return compact(`#${rec.index} ${label}: ${snippet(rec)}`, perLine);
+    })
+    .join("\n");
 }
 
 function buildContent(input: AnalyzerInput, focusIndices?: number[]): string {
@@ -629,19 +688,16 @@ function buildContent(input: AnalyzerInput, focusIndices?: number[]): string {
   return buildRecordContent(input, focusIndices);
 }
 
-function buildPrompt(
-  input: AnalyzerInput,
-  repair: boolean,
-  focusIndices?: number[],
-): string {
+function buildPrompt(input: AnalyzerInput, repair: boolean, focusIndices?: number[]): string {
   const repairNote = repair
     ? "\nYour previous reply was not valid JSON; return ONLY the JSON object.\n"
     : "";
-  const phase = focusIndices === undefined && input.transcript.records.length > COARSE_THRESHOLD
-    ? "coarse window localization"
-    : focusIndices === undefined
-      ? "full transcript"
-      : "localized full-fidelity refinement";
+  const phase =
+    focusIndices === undefined && input.transcript.records.length > COARSE_THRESHOLD
+      ? "coarse window localization"
+      : focusIndices === undefined
+        ? "full transcript"
+        : "localized full-fidelity refinement";
   return `${GUIDANCE}
 ${repairNote}${SCHEMA_BLOCK}
 
@@ -717,8 +773,9 @@ export class ClaudeCliBackend implements AnalyzerBackend {
       revertedEdits: validRecord(proposal.revertedEdits),
       resolutionEvidence: {
         ...proposal.resolutionEvidence,
-        recordIndices: (proposal.resolutionEvidence.recordIndices ?? [])
-          .filter((index) => index >= 0 && index < count),
+        recordIndices: (proposal.resolutionEvidence.recordIndices ?? []).filter(
+          (index) => index >= 0 && index < count,
+        ),
       },
     };
   }
@@ -771,10 +828,8 @@ export class ClaudeCliBackend implements AnalyzerBackend {
       return withInvalidSampling(fallback, 1);
     }
 
-    const drawn = await mapPool(
-      Array.from({ length: k }),
-      SAMPLE_CONCURRENCY,
-      () => this.sampleOnce(input),
+    const drawn = await mapPool(Array.from({ length: k }), SAMPLE_CONCURRENCY, () =>
+      this.sampleOnce(input),
     );
 
     const valid = drawn.filter((p): p is AnalyzerProposal => p !== null);
@@ -789,7 +844,7 @@ export class ClaudeCliBackend implements AnalyzerBackend {
     }
 
     if (withOnset.length === 0) {
-      const clean = { ...valid[0] };
+      const clean: AnalyzerProposal = { ...valid[0]! };
       clean.agreement = 0;
       clean.sampleCount = k;
       clean.sampling = {
@@ -846,11 +901,7 @@ function aggregateConsensus(
   schemaValidSamples: number,
 ): AnalyzerProposal {
   const onsets = onsetSamples.map((p) => sampleOnset(p) as number);
-  const clusters = clusterOnsets(
-    onsets,
-    3,
-    (onset) => logicalTurnPosition(input, onset),
-  );
+  const clusters = clusterOnsets(onsets, 3, (onset) => logicalTurnPosition(input, onset));
   const consensus = consensusCluster(clusters) as OnsetCluster;
   const agreementAll = consensus.onsets.length / requestedSamples;
   const agreementValid = consensus.onsets.length / schemaValidSamples;
@@ -861,7 +912,7 @@ function aggregateConsensus(
   const consensusEvidence = dedupe(
     onsetSamples
       .filter((p) => consensus.onsets.includes(sampleOnset(p) as number))
-      .flatMap((p) => (p.boundaryCandidates[0]?.evidence ?? [])),
+      .flatMap((p) => p.boundaryCandidates[0]?.evidence ?? []),
   );
   const consensusCandidate: BoundaryCandidate = {
     idealIndex: consensus.representative,
@@ -870,9 +921,7 @@ function aggregateConsensus(
       chosenCandidateAt(repProposal, consensus.representative)?.summary ??
       "consensus contamination onset",
     evidence:
-      consensusEvidence.length > 0
-        ? consensusEvidence
-        : ["model self-consistency consensus"],
+      consensusEvidence.length > 0 ? consensusEvidence : ["model self-consistency consensus"],
     strength: agreementAll,
     support: distinctSignalClassCount(onsetSamples, consensus.onsets),
     distinctSignalClasses: distinctSignalClassCount(onsetSamples, consensus.onsets),
@@ -883,9 +932,7 @@ function aggregateConsensus(
     .filter((c) => c !== consensus)
     .map((c) => {
       const clusterSample = nearestSample(
-        onsetSamples.filter((p) =>
-          c.onsets.includes(sampleOnset(p) as number),
-        ),
+        onsetSamples.filter((p) => c.onsets.includes(sampleOnset(p) as number)),
         c.representative,
       );
       const strength = c.onsets.length / requestedSamples;
@@ -935,10 +982,7 @@ function logicalTurnPosition(input: AnalyzerInput, recordIndex: number): number 
   return prior?.turnNumber ?? 0;
 }
 
-function distinctSignalClassCount(
-  samples: AnalyzerProposal[],
-  clusterOnsets: number[],
-): number {
+function distinctSignalClassCount(samples: AnalyzerProposal[], clusterOnsets: number[]): number {
   const counts = samples
     .filter((proposal) => clusterOnsets.includes(sampleOnset(proposal) as number))
     .map((proposal) => proposal.boundaryCandidates[0]?.distinctSignalClasses ?? 1);
@@ -946,11 +990,9 @@ function distinctSignalClassCount(
 }
 
 /** The sample whose onset is closest to `target` (ties → earliest onset). */
-function nearestSample(
-  samples: AnalyzerProposal[],
-  target: number,
-): AnalyzerProposal {
+function nearestSample(samples: AnalyzerProposal[], target: number): AnalyzerProposal {
   let best = samples[0];
+  if (!best) throw new Error("cannot select a nearest sample from an empty set");
   let bestDist = Math.abs((sampleOnset(best) as number) - target);
   for (const p of samples.slice(1)) {
     const onset = sampleOnset(p) as number;
@@ -964,10 +1006,7 @@ function nearestSample(
 }
 
 /** The candidate in `p` whose idealIndex equals `index`, if any. */
-function chosenCandidateAt(
-  p: AnalyzerProposal,
-  index: number,
-): BoundaryCandidate | undefined {
+function chosenCandidateAt(p: AnalyzerProposal, index: number): BoundaryCandidate | undefined {
   return p.boundaryCandidates.find((c) => c.idealIndex === index);
 }
 

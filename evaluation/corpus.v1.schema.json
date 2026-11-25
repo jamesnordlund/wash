@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jamesnordlund/wash/evaluation/corpus.v1.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "boundary_unit", "labels"],
+  "properties": {
+    "version": { "const": 1 },
+    "boundary_unit": { "const": "logical_turn" },
+    "labels": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "fixture",
+          "clean",
+          "acceptableOnsetTurns",
+          "compactionContainsContamination"
+        ],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+          "fixture": { "type": "string", "pattern": "^tests/fixtures/.+\\.jsonl$" },
+          "clean": { "type": "boolean" },
+          "acceptableOnsetTurns": {
+            "oneOf": [
+              { "type": "null" },
+              {
+                "type": "array",
+                "prefixItems": [
+                  { "type": "integer", "minimum": 1 },
+                  { "type": "integer", "minimum": 1 }
+                ],
+                "items": false,
+                "minItems": 2,
+                "maxItems": 2
+              }
+            ]
+          },
+          "compactionContainsContamination": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

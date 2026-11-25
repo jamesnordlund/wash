@@ -13,15 +13,13 @@ export interface AdapterRecognition {
 }
 
 export function isTestedClaudeVersion(version: string | null): boolean {
-  return version !== null && CLAUDE_SESSION_ADAPTER.testedVersions.some(
-    (tested) => tested === version,
+  return (
+    version !== null && CLAUDE_SESSION_ADAPTER.testedVersions.some((tested) => tested === version)
   );
 }
 
 function object(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object"
-    ? value as Record<string, unknown>
-    : null;
+  return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : null;
 }
 
 function nonemptyString(value: unknown): value is string {
@@ -60,7 +58,8 @@ function shapeErrors(parsed: unknown, index: number): string[] {
       errors.push(`record ${index} lacks message object`);
     } else {
       if (message.role !== type) errors.push(`record ${index} message role/type mismatch`);
-      if (!validContent(message.content)) errors.push(`record ${index} has invalid message content`);
+      if (!validContent(message.content))
+        errors.push(`record ${index} has invalid message content`);
     }
   }
   if (type === "last-prompt") {
@@ -88,9 +87,7 @@ function shapeErrors(parsed: unknown, index: number): string[] {
  * only when every source line parses, every type is pinned, message identities
  * are unique, and a native external-user record can serve as the tail template.
  */
-export function recognizeClaudeSession(
-  transcript: ParsedTranscript,
-): AdapterRecognition {
+export function recognizeClaudeSession(transcript: ParsedTranscript): AdapterRecognition {
   const reasons: string[] = [];
   if (transcript.records.length === 0) reasons.push("session contains no records");
   if (transcript.records.some((record) => record.parsed === null)) {
@@ -101,10 +98,7 @@ export function recognizeClaudeSession(
   }
   for (const record of transcript.records) {
     reasons.push(...shapeErrors(record.parsed, record.index));
-    if (
-      record.sessionId !== null &&
-      !record.raw.includes(`"sessionId":"${record.sessionId}"`)
-    ) {
+    if (record.sessionId !== null && !record.raw.includes(`"sessionId":"${record.sessionId}"`)) {
       reasons.push(`record ${record.index} is not byte-rewrite compatible for sessionId`);
     }
     if (record.type === "last-prompt" && !/("leafUuid":")[^"]*(")/.test(record.raw)) {
@@ -118,13 +112,13 @@ export function recognizeClaudeSession(
       return parsed && nonemptyString(parsed.version) ? [parsed.version] : [];
     }),
   );
-  const detectedVersion = versions.size === 1 ? [...versions][0] : null;
+  const detectedVersion = versions.size === 1 ? ([...versions][0] ?? null) : null;
   if (versions.size !== 1) reasons.push("records do not share exactly one Claude Code version");
   if (detectedVersion !== null && !validVersion(detectedVersion)) {
     reasons.push(`Claude Code version ${detectedVersion} is not a valid semantic version`);
   }
 
-  const uuids = transcript.records.flatMap((record) => record.uuid ? [record.uuid] : []);
+  const uuids = transcript.records.flatMap((record) => (record.uuid ? [record.uuid] : []));
   if (new Set(uuids).size !== uuids.length) reasons.push("record UUIDs are not unique");
   const seen = new Set<string>();
   for (const record of transcript.records) {
@@ -136,12 +130,13 @@ export function recognizeClaudeSession(
   if (transcript.records.filter((record) => record.type === "last-prompt").length > 1) {
     reasons.push("session has multiple last-prompt records");
   }
-  const externalUser = transcript.records.some((record) =>
-    record.type === "user" &&
-    record.isMessage &&
-    record.toolResultIds.length === 0 &&
-    record.parsed !== null &&
-    typeof record.parsed === "object"
+  const externalUser = transcript.records.some(
+    (record) =>
+      record.type === "user" &&
+      record.isMessage &&
+      record.toolResultIds.length === 0 &&
+      record.parsed !== null &&
+      typeof record.parsed === "object",
   );
   if (!externalUser) reasons.push("no native external user record is available as a template");
   return {

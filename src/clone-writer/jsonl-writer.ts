@@ -17,9 +17,7 @@ function washTimestamp(now: Date): string {
 function sourceStem(req: CloneRequest): string {
   const path = req.source.originalPath;
   if (path !== null) return basename(path).replace(/\.jsonl$/i, "");
-  const firstSession = req.transcript.records.find(
-    (r) => r.sessionId !== null,
-  )?.sessionId;
+  const firstSession = req.transcript.records.find((r) => r.sessionId !== null)?.sessionId;
   return firstSession ?? "session";
 }
 
@@ -42,8 +40,6 @@ function cloneDir(req: CloneRequest): string {
  * `.claude/washes/backups/`. The original is never touched.
  */
 export const JsonlCloneWriter: CloneWriter = {
-  kind: "jsonl",
-
   async stage(req: CloneRequest, deps: CloneWriterDeps): Promise<StagedCloneResult> {
     const { preserved, synthetic, finalLeafUuid } = chainSyntheticRecords(
       req.transcript,
@@ -54,10 +50,7 @@ export const JsonlCloneWriter: CloneWriter = {
       deps.clock,
     );
 
-    const lines = [
-      ...preserved.map((p) => p.raw),
-      ...synthetic.map((s) => s.raw),
-    ];
+    const lines = [...preserved.map((p) => p.raw), ...synthetic.map((s) => s.raw)];
     const body = lines.join("\n") + "\n";
 
     const dir = cloneDir(req);
@@ -92,10 +85,7 @@ export const JsonlCloneWriter: CloneWriter = {
     };
   },
 
-  async publish(
-    staged: StagedCloneResult,
-    deps: CloneWriterDeps,
-  ): Promise<CloneResult> {
+  async publish(staged: StagedCloneResult, deps: CloneWriterDeps): Promise<CloneResult> {
     try {
       await stat(staged.clonePath);
       throw new Error(`clone-writer: refusing to replace existing session ${staged.clonePath}`);
@@ -108,10 +98,7 @@ export const JsonlCloneWriter: CloneWriter = {
       if (!staged.sourceSnapshotPath) {
         throw new Error("clone-writer: staged source snapshot is unavailable");
       }
-      await publishBackup(
-        staged.sourceSnapshotPath,
-        staged.backupPath,
-      );
+      await publishBackup(staged.sourceSnapshotPath, staged.backupPath);
       backupPublished = true;
       await rm(staged.stagingDir, { recursive: true, force: true });
     } catch (error) {
@@ -151,13 +138,10 @@ export const JsonlCloneWriter: CloneWriter = {
 
 /**
  * Byte-for-byte snapshot of the source under
- * `<cwd>/.claude/washes/backups/<TS>Z-<stem>.jsonl`. Reads the
+ * `<project-root>/.claude/washes/backups/<TS>Z-<stem>.jsonl`. Reads the
  * read-safe snapshot copy so the live original is never opened here.
  */
-function plannedBackupPath(
-  req: CloneRequest,
-  deps: CloneWriterDeps,
-): string {
+function plannedBackupPath(req: CloneRequest, deps: CloneWriterDeps): string {
   const backupDir = join(deps.cwd, ".claude", "washes", "backups");
   const ts = washTimestamp(deps.clock.now());
   return join(backupDir, `${ts}-${sourceStem(req)}.jsonl`);

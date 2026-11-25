@@ -70,11 +70,7 @@ export function detectCompaction(parsed: unknown): boolean {
     return false;
   }
   const p = parsed as { type?: unknown; subtype?: unknown; isCompactSummary?: unknown };
-  return (
-    p.isCompactSummary === true ||
-    p.type === "summary" ||
-    p.subtype === "compact_boundary"
-  );
+  return p.isCompactSummary === true || p.type === "summary" || p.subtype === "compact_boundary";
 }
 
 export function detectSlashCommandActivity(parsed: unknown): boolean {

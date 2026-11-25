@@ -19,6 +19,7 @@ CLAUDE.md
 # Installed dependencies and compiled output
 node_modules/
 dist/
+build/
 coverage/
 *.tsbuildinfo
 

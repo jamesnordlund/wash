@@ -6,7 +6,7 @@ import {
   generateTail,
 } from "../../src/replacement-tail/index.js";
 import type { ReconciliationClause } from "../../src/disk-reconciliation/index.js";
-import { proposal, decision, cleanClause, tailDeps } from "./helpers.js";
+import { proposal, cleanClause, tailDeps } from "./helpers.js";
 
 function clauseWithText(clauseText: string): ReconciliationClause {
   return {
@@ -26,9 +26,7 @@ describe("lintForbiddenPhrases", () => {
   });
 
   it("flags forbidden framing (positive case)", () => {
-    const r = lintForbiddenPhrases(
-      "The Previous Assistant went down a failed trajectory.",
-    );
+    const r = lintForbiddenPhrases("The Previous Assistant went down a failed trajectory.");
     expect(r.ok).toBe(false);
     expect(r.hits).toContain("previous assistant");
     expect(r.hits).toContain("failed trajectory");
@@ -91,7 +89,6 @@ describe("lintForbiddenPhrases", () => {
 
   it("generated tail contains no forbidden phrase and lint returns ok", () => {
     const tail = generateTail(
-      decision(),
       proposal({
         failedHypotheses: [{ text: "the state-machine rewrite", recordIndex: 6 }],
         verifiedFacts: [{ text: "zero deps is required", recordIndex: 2 }],
@@ -106,9 +103,8 @@ describe("lintForbiddenPhrases", () => {
     }
   });
 
-  it("regenerates to drop analyzer items carrying forbidden phrasing", () => {
+  it("filters analyzer items carrying forbidden phrasing", () => {
     const tail = generateTail(
-      decision(),
       proposal({
         failedHypotheses: [
           { text: "the prior agent kept editing the same file", recordIndex: 1 },
@@ -127,9 +123,7 @@ describe("lintForbiddenPhrases", () => {
 
 describe("lintTruthfulPhrasing", () => {
   it("rejects a fabricated personal-action claim (positive case)", () => {
-    const r = lintTruthfulPhrasing(
-      "I ran the tests and I verified the fix works.",
-    );
+    const r = lintTruthfulPhrasing("I ran the tests and I verified the fix works.");
     expect(r.ok).toBe(false);
     expect(r.hits.length).toBeGreaterThan(0);
   });
@@ -144,7 +138,6 @@ describe("lintTruthfulPhrasing", () => {
 
   it("generated tail passes the truthful-phrasing lint", () => {
     const tail = generateTail(
-      decision(),
       proposal({
         verifiedFacts: [{ text: "tests pass on main", recordIndex: 4, evidence: "tool output" }],
       }),
@@ -157,11 +150,18 @@ describe("lintTruthfulPhrasing", () => {
 
   it("S2: a fabricated-action item is scrubbed from the emitted tail", () => {
     const tail = generateTail(
-      decision(),
       proposal({
         verifiedFacts: [
-          { text: "I ran the full test suite and it passed", recordIndex: 4, evidence: "tool output" },
-          { text: "zero runtime dependencies is required", recordIndex: 2, evidence: "user statement" },
+          {
+            text: "I ran the full test suite and it passed",
+            recordIndex: 4,
+            evidence: "tool output",
+          },
+          {
+            text: "zero runtime dependencies is required",
+            recordIndex: 2,
+            evidence: "user statement",
+          },
         ],
       }),
       cleanClause(),
@@ -176,7 +176,6 @@ describe("lintTruthfulPhrasing", () => {
 
   it("S2: a fabricated action reaching the tail via the reconciliation clause is scrubbed", () => {
     const tail = generateTail(
-      decision(),
       proposal(),
       clauseWithText("I ran the tests to confirm the tree is clean."),
       "open",
@@ -188,25 +187,21 @@ describe("lintTruthfulPhrasing", () => {
 });
 
 describe("S3: forbidden framing fails closed (never silently emitted)", () => {
-  it("throws when a forbidden phrase survives regeneration (unfiltered clause source)", () => {
+  it("throws when reconciliation carries a forbidden phrase", () => {
     expect(() =>
       generateTail(
-        decision(),
         proposal(),
-        clauseWithText(
-          "The previous assistant already reverted the ruled-out changes.",
-        ),
+        clauseWithText("The previous assistant already reverted the ruled-out changes."),
         "open",
         tailDeps(),
       ),
-    ).toThrow(/forbidden framing survived regeneration/i);
+    ).toThrow(/forbidden framing/i);
   });
 
   it("does not emit a tail that fails the forbidden-phrase lint", () => {
     let emitted: string | null = null;
     try {
       const t = generateTail(
-        decision(),
         proposal(),
         clauseWithText("bad agent path was taken here"),
         "open",

@@ -59,9 +59,7 @@ describe("chainSyntheticRecords — parent chain integrity", () => {
       fixedClock(),
     );
 
-    const messages = result.synthetic.filter(
-      (s) => JSON.parse(s.raw).type === "user",
-    );
+    const messages = result.synthetic.filter((s) => JSON.parse(s.raw).type === "user");
     expect(messages.length).toBe(1);
     expect(result.finalLeafUuid).toBe("u-0");
   });

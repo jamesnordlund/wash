@@ -4,6 +4,7 @@ import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateClone, hashFile, resumeSmokeTest } from "../../src/validation/index.js";
+import { checkReplacementPresent } from "../../src/validation/checks.js";
 import { JsonlCloneWriter } from "../../src/clone-writer/index.js";
 import { parseJsonl } from "../../src/jsonl-parser/index.js";
 import type { ReplacementTail } from "../../src/replacement-tail/index.js";
@@ -11,6 +12,43 @@ import { loadFixture, silentLogger } from "../fixtures/load.js";
 import { stageSource, tail, fixedClock, seqUuidGen } from "../clone-writer/helpers.js";
 
 const parserDeps = { logger: silentLogger };
+
+describe("checkReplacementPresent", () => {
+  const approved = tail({ syntheticUserMessage: 'Use "café".\nPath C:\\work\tDone.' });
+  const content = approved.syntheticUserMessage;
+  const leaf = { type: "user", uuid: "leaf", message: { role: "user", content } };
+  const rawLeaf = JSON.stringify(leaf).replace("é", "\\u00e9");
+
+  it.each(["", "\n", "\r\n"])("accepts the exact decoded text with ending %j", (ending) => {
+    expect(checkReplacementPresent(rawLeaf + ending, approved, leaf.uuid).ok).toBe(true);
+  });
+
+  it.each([
+    ["prefix record only", rawLeaf + '\n{"type":"mode"}'],
+    [
+      "partial text",
+      JSON.stringify({ ...leaf, message: { role: "user", content: content.slice(1) } }),
+    ],
+    [
+      "extra text",
+      JSON.stringify({ ...leaf, message: { role: "user", content: content + " Extra" } }),
+    ],
+    ["wrong role", JSON.stringify({ ...leaf, message: { role: "assistant", content } })],
+    ["wrong type", JSON.stringify({ ...leaf, type: "assistant" })],
+    ["wrong UUID", JSON.stringify({ ...leaf, uuid: "other" })],
+    [
+      "block content",
+      JSON.stringify({
+        ...leaf,
+        message: { role: "user", content: [{ type: "text", text: content }] },
+      }),
+    ],
+    ["invalid final JSON", rawLeaf + "\ninvalid"],
+    ["empty clone", ""],
+  ])("rejects %s", (_name, cloneText) => {
+    expect(checkReplacementPresent(cloneText + "\n", approved, leaf.uuid).ok).toBe(false);
+  });
+});
 
 function writerDeps(cwd: string) {
   return { uuid: seqUuidGen(), clock: fixedClock(), logger: silentLogger, cwd };
@@ -51,25 +89,29 @@ async function buildClone(
   );
 
   const manifestPath = join(staged.dir, "2026-07-07T21-14-33Z-wash.json");
-  await writeFile(manifestPath, JSON.stringify({
-    version: "0.3",
-    replacement_tail: { claim_ids: tail(tailOverride).claims.map((claim) => claim.id) },
-    evidence_backed_claims: tail(tailOverride).claims.map((claim) => ({
-      id: claim.id,
-      kind: claim.kind,
-      text: claim.text,
-      origin: claim.origin,
-      evidence: claim.evidence.map((evidence) => ({
-        record_index: evidence.recordIndex,
-        source_record_sha256: evidence.sourceRecordSha256,
+  await writeFile(
+    manifestPath,
+    JSON.stringify({
+      version: "0.3",
+      replacement_tail: { claim_ids: tail(tailOverride).claims.map((claim) => claim.id) },
+      evidence_backed_claims: tail(tailOverride).claims.map((claim) => ({
+        id: claim.id,
+        kind: claim.kind,
+        text: claim.text,
+        origin: claim.origin,
+        evidence: claim.evidence.map((evidence) => ({
+          record_index: evidence.recordIndex,
+          source_record_sha256: evidence.sourceRecordSha256,
+        })),
       })),
-    })),
-    artifact_integrity: {
-      algorithm: "sha256",
-      source_snapshot_sha256: await hashFile(staged.source.snapshotPath),
-      clone_sha256: await hashFile(result.clonePath),
-    },
-  }), "utf8");
+      artifact_integrity: {
+        algorithm: "sha256",
+        source_snapshot_sha256: await hashFile(staged.source.snapshotPath),
+        clone_sha256: await hashFile(result.clonePath),
+      },
+    }),
+    "utf8",
+  );
 
   const removedIndices: number[] = [];
   for (let i = preserveThroughIndex + 1; i < transcript.records.length; i++) {
@@ -276,6 +318,7 @@ describe("validateClone (Tests 13, 20)", () => {
       removedIndices: [],
       tail: tail(),
       manifestPath: join(cwd, "no-manifest.json"),
+      expectedLeafUuid: "missing-leaf",
     });
     expect(report.ok).toBe(false);
     expect(report.checks.find((c) => c.id === "clone-exists")!.ok).toBe(false);
@@ -283,25 +326,27 @@ describe("validateClone (Tests 13, 20)", () => {
   });
 
   it("resumeSmokeTest validates a real-loader response through an injected process", async () => {
-    await expect(resumeSmokeTest("any-session", "expected corrective tail", {
-      cwd,
-      runProcess: async (args) => {
-        expect(args).toContain("--resume");
-        expect(args).toContain("--no-session-persistence");
-        expect(args).toContain("--tools");
-        return {
-          stdout: JSON.stringify({
-            session_id: "any-session",
-            result: JSON.stringify({
-              loaded: true,
-              prior_user_message: "expected corrective tail",
+    await expect(
+      resumeSmokeTest("any-session", "expected corrective tail", {
+        cwd,
+        runProcess: async (args) => {
+          expect(args).toContain("--resume");
+          expect(args).toContain("--no-session-persistence");
+          expect(args).toContain("--tools");
+          return {
+            stdout: JSON.stringify({
+              session_id: "any-session",
+              result: JSON.stringify({
+                loaded: true,
+                prior_user_message: "expected corrective tail",
+              }),
             }),
-          }),
-          stderr: "",
-          code: 0,
-        };
-      },
-    })).resolves.toBe(true);
+            stderr: "",
+            code: 0,
+          };
+        },
+      }),
+    ).resolves.toBe(true);
   });
 
   it("resumeSmokeTest rejects fallback sessions and responses not bound to the corrective tail", async () => {
@@ -316,21 +361,25 @@ describe("validateClone (Tests 13, 20)", () => {
       stderr: "",
       code: 0,
     });
-    await expect(resumeSmokeTest("expected-session", "expected tail", {
-      cwd,
-      runProcess,
-    })).resolves.toBe(false);
-
-    await expect(resumeSmokeTest("expected-session", "expected tail", {
-      cwd,
-      runProcess: async () => ({
-        stdout: JSON.stringify({
-          session_id: "expected-session",
-          result: JSON.stringify({ loaded: true, prior_user_message: "wrong tail" }),
-        }),
-        stderr: "",
-        code: 0,
+    await expect(
+      resumeSmokeTest("expected-session", "expected tail", {
+        cwd,
+        runProcess,
       }),
-    })).resolves.toBe(false);
+    ).resolves.toBe(false);
+
+    await expect(
+      resumeSmokeTest("expected-session", "expected tail", {
+        cwd,
+        runProcess: async () => ({
+          stdout: JSON.stringify({
+            session_id: "expected-session",
+            result: JSON.stringify({ loaded: true, prior_user_message: "wrong tail" }),
+          }),
+          stderr: "",
+          code: 0,
+        }),
+      }),
+    ).resolves.toBe(false);
   });
 });

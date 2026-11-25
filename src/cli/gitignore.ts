@@ -41,7 +41,7 @@ async function outputPattern(cwd: string, outputDir: string): Promise<string> {
   const canonicalTarget = resolve(canonicalExisting, ...suffix);
   const rel = relative(canonicalCwd, canonicalTarget);
   if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
-    throw new Error("manifest output directory must be a child of the working directory");
+    throw new Error("manifest output directory must be a child of the project root");
   }
   return `${rel.split(sep).join("/")}/`;
 }
@@ -65,14 +65,12 @@ export async function ensureGitignore(
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
 
-  const patterns = [...new Set([
-    DEFAULT_PATTERN,
-    await outputPattern(cwd, outputDir),
-  ])].filter((pattern) => !alreadyCovered(content, pattern));
+  const patterns = [...new Set([DEFAULT_PATTERN, await outputPattern(cwd, outputDir)])].filter(
+    (pattern) => !alreadyCovered(content, pattern),
+  );
   if (patterns.length === 0) return;
 
-  const prefix =
-    content.length > 0 && !content.endsWith("\n") ? "\n" : "";
+  const prefix = content.length > 0 && !content.endsWith("\n") ? "\n" : "";
   await writeFile(path, `${content}${prefix}${patterns.join("\n")}\n`, "utf8");
   logger.warn(
     `cli: added ${patterns.map((pattern) => `"${pattern}"`).join(", ")} to .gitignore (transcripts/manifests may contain secrets)`,

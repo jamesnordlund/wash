@@ -54,74 +54,44 @@ The best one-line description:
 
 ---
 
-## Install / build / run
+## Install the `/wash` skill
 
-Requires **Node 20+** (tested on Node 22) and **npm**.
+Wash is distributed as a Claude Code skill, not as an npm package. Node **22+** and npm are build prerequisites; CI tests Node 22 and Node 24.
 
-```bash
-npm install
-npm run build
-node dist/cli/bin.js --help
-```
-
-The build emits the CLI to `dist/cli/bin.js`. The package also declares a
-`wash-session` bin, so once linked on your `PATH` you can call `wash-session`
-directly:
+From a trusted checkout:
 
 ```bash
-wash-session --mode auto
+npm ci --ignore-scripts
+npm run install:skill
 ```
 
-Run the helper **from the repository root** so the clone backup and manifest
-land under `.claude/washes/` (see [Limitations](docs/limitations.md) — the
-backup path is currently resolved relative to the current working directory).
-
-Other scripts:
+This builds an allowlisted, checksummed artifact under `build/skill/wash/` and installs it at `~/.claude/skills/wash/`, making `/wash` available across projects. An existing installation is never silently overwritten; review it, then opt in with:
 
 ```bash
-npm run typecheck   # tsc --noEmit
-npm test            # vitest run
-npm run pack:check  # inspect the publishable tarball
-npm run smoke:installed # install and execute the packed CLI in a temp project
+npm run install:skill -- --force
 ```
 
-### Use `/wash` across your projects
+To install only in one project:
 
-The steps above make `/wash` available only while you are working **inside this
-repo**. To use it in another project:
+```bash
+npm run install:skill -- --scope project --project-dir /path/to/project
+```
 
-1. **Put the CLI on your `PATH`** (from this repo):
+Use `--force` to replace an existing project installation. The previous installation is retained as a timestamped sibling backup.
 
-   ```bash
-   npm install && npm run build && npm link   # exposes `wash-session` globally
-   ```
+The bundle contains `SKILL.md`, a relocatable launcher, compiled zero-runtime-dependency JavaScript, license and version metadata, the manifest schema, and `SHA256SUMS`. Verify the exact installed layout without touching personal Claude configuration with:
 
-   (`npm unlink -g wash-session` to undo.)
+```bash
+npm run smoke:skill
+```
 
-2. **Install the slash command in that project**:
-
-   ```bash
-   cd /path/to/project
-   wash-session install
-   ```
-
-   Existing command files are not overwritten unless you pass `--force`.
-
-3. Now, working in **any** project, run `/wash` (or `wash-session --mode auto`
-   directly). `--input auto` resolves that project's current session, and the
-   backup + manifest are written under that project's `.claude/washes/` — which
-   `/wash` adds to that project's `.gitignore` automatically.
-
-Run the helper from the root of the project whose session you want to wash: the
-working directory determines which session is discovered and where outputs land.
+For repository development, `npm run build` emits the internal helper at `dist/cli/bin.js`; it is not an npm publication surface. `npm run verify` runs formatting, lint, both TypeScript checks, tests, fixture evaluation, and the bundled-skill smoke test.
 
 ---
 
 ## Usage
 
-`/wash` is normally driven through the Claude Code slash command
-(`.claude/commands/wash.md`), which maps your arguments onto the `wash-session`
-helper. You can also run the helper directly.
+`/wash` is driven through the Claude Code skill at `.claude/skills/wash/SKILL.md`, which maps arguments onto its bundled helper. Direct `node dist/cli/bin.js` calls below are development/debugging equivalents, not a separately distributed CLI.
 
 ```bash
 # Auto-detect the boundary and produce a whitewashed clone
@@ -145,8 +115,9 @@ node dist/cli/bin.js --force
 Bare `/wash` (`--mode auto`) automatically detects the likely contamination
 boundary. **You do not need to count turns.** Every proposed wash opens a review
 flow before publication. The reviewer can choose any surfaced legal boundary,
-keep/drop/edit each evidence-linked claim, and then approve or abort. Edited
-claims are recorded as reviewer-owned, never as transcript-derived evidence.
+keep/drop/edit each evidence-linked claim, and see the finalized record boundary
+and sanitized replacement text before approving. End-of-input during review
+aborts publication. Edited claims are recorded as reviewer-owned.
 
 ### Nothing to wash
 
@@ -185,11 +156,15 @@ during mandatory review.
 
 ### Modes
 
-| Mode     | When to use |
-| -------- | ----------- |
-| `open`   | The bad path is unresolved — steer away from it and re-investigate a new route. |
-| `closed` | The correct path is known but the transcript is polluted — keep the canonical direction (only when evidence-backed) and rule out the dead ends. |
-| `auto`   | Infer open vs. closed from transcript evidence (tests passed / user confirmed / verified final implementation → closed; otherwise open). This is the default. |
+| Mode     | When to use                                                                                                              |
+| -------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `open`   | The bad path is unresolved. Steer away from it and re-investigate a new route.                                           |
+| `closed` | Continue with a canonical direction when supported. Without one, the replacement uses neutral wording.                   |
+| `auto`   | Default. Use closed wording when a supported canonical direction remains in the replacement. Otherwise use open wording. |
+
+A canonical direction requires a cited, explicit, single-line user confirmation
+whose direction exactly matches the proposal after sanitization. Passing tests
+alone are insufficient.
 
 ---
 
@@ -279,7 +254,7 @@ this flag.
 
 ### Confidence calibration
 
-Confidence is a function of the *consequence* of the cut, not just the loudest
+Confidence is a function of the _consequence_ of the cut, not just the loudest
 signal. The calibration layer weighs:
 
 - **conversational removal impact** — the maximum removed fraction across
@@ -300,7 +275,7 @@ recorded in the manifest.
 
 - **`/rewind`** restores a prior state — it rolls the session back to an earlier
   checkpoint.
-- **`/wash`** does *not* restore a prior state. It clones the session, keeps the
+- **`/wash`** does _not_ restore a prior state. It clones the session, keeps the
   valid prefix, and **replaces the contaminated suffix with distilled
   first-person constraints**, so the agent resumes forward from a clean, deliberately
   reframed position instead of re-entering the bad path verbatim.
@@ -318,42 +293,43 @@ wash-session [subcommand] [flags]
 
 ### Mode & boundary
 
-| Flag | Description |
-| ---- | ----------- |
-| `--mode <open\|closed\|auto>` | Resolved mode (default: `auto`). |
-| `--turn <N>` | Advanced fallback: map a logical turn number to a record boundary. Prefer automatic detection. |
-| `--conservative` | Preserve more (larger prefix, smaller removed suffix). |
-| `--aggressive` | Preserve less (smaller prefix, larger removed suffix). |
+| Flag                          | Description                                                                                    |
+| ----------------------------- | ---------------------------------------------------------------------------------------------- |
+| `--mode <open\|closed\|auto>` | Resolved mode (default: `auto`).                                                               |
+| `--turn <N>`                  | Advanced fallback: map a logical turn number to a record boundary. Prefer automatic detection. |
+| `--conservative`              | Preserve more (larger prefix, smaller removed suffix).                                         |
+| `--aggressive`                | Preserve less (smaller prefix, larger removed suffix).                                         |
 
 ### Hints (semantic, non-exact)
 
-| Flag | Description |
-| ---- | ----------- |
-| `--hint "<text>"` | Free-text hint for where the session went wrong. A bare positional argument is an alias. |
-| `--since "<text>"` | Contamination started at/after this described point. |
-| `--before "<text>"` | Cut before this described point. |
-| `--after "<text>"` | Cut after this described point. |
-| `--keep "<text>"` | Content to keep. |
-| `--avoid "<text>"` | Content to avoid. |
+| Flag                | Description                                                                              |
+| ------------------- | ---------------------------------------------------------------------------------------- |
+| `--hint "<text>"`   | Free-text hint for where the session went wrong. A bare positional argument is an alias. |
+| `--since "<text>"`  | Contamination started at/after this described point.                                     |
+| `--before "<text>"` | Cut before this described point.                                                         |
+| `--after "<text>"`  | Cut after this described point.                                                          |
+| `--keep "<text>"`   | Content to keep.                                                                         |
+| `--avoid "<text>"`  | Content to avoid.                                                                        |
 
 ### I/O & flow
 
-| Flag | Description |
-| ---- | ----------- |
-| `--input <auto\|path>` | Source selection (default: `auto`). |
-| `--output-dir <dir>` | In-project manifest output directory (default: `.claude/washes`); outside paths are rejected. |
-| `--dry-run` | Analyze and show the plan; write nothing. |
-| `--review` | Compatibility flag; boundary/claim review is mandatory for every wash. |
-| `--force` | Wash even if the session looks clean (bypasses both clean-session gates). |
+| Flag                   | Description                                                                                                                           |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `--input <auto\|path>` | Source selection (default: `auto`).                                                                                                   |
+| `--project-root <dir>` | Explicit owner for repository state, backups, and Wash manifests. Normally inferred from a validated transcript cwd or Git top-level. |
+| `--output-dir <dir>`   | In-project manifest output directory (default: `.claude/washes`); outside paths are rejected.                                         |
+| `--dry-run`            | Analyze and show the plan; write nothing.                                                                                             |
+| `--review`             | Compatibility flag; boundary/claim review is mandatory for every wash.                                                                |
+| `--force`              | Wash even if the session looks clean (bypasses both clean-session gates).                                                             |
 
 ### Analyzer
 
-| Flag | Description |
-| ---- | ----------- |
-| `--heuristics-only` | Force the deterministic heuristic backend. |
-| `--no-model` | Alias for `--heuristics-only`. |
-| `--samples <N>` | Model-path self-consistency samples (default `3`, cap `5`; `N=1` disables the ensemble). |
-| `--consistency <N>` | Alias for `--samples`. |
+| Flag                | Description                                                                              |
+| ------------------- | ---------------------------------------------------------------------------------------- |
+| `--heuristics-only` | Force the deterministic heuristic backend.                                               |
+| `--no-model`        | Alias for `--heuristics-only`.                                                           |
+| `--samples <N>`     | Model-path self-consistency samples (default `3`, cap `5`; `N=1` disables the ensemble). |
+| `--consistency <N>` | Alias for `--samples`.                                                                   |
 
 By default the analyzer uses the headless `claude -p` model backend when
 `claude` is on your `PATH`, and falls back to the heuristic backend otherwise.
@@ -364,19 +340,18 @@ and [Limitations](docs/limitations.md).
 
 ### Meta
 
-| Flag | Description |
-| ---- | ----------- |
-| `--help`, `-h` | Show help and exit `0`. |
-| `--version` | Print version and exit `0`. |
-| `--token-cap <N>` | Replacement-tail token cap (default: `800`). |
+| Flag                  | Description                                                                                                                         |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `--help`, `-h`        | Show help and exit `0`.                                                                                                             |
+| `--version`           | Print version and exit `0`.                                                                                                         |
+| `--token-cap <N>`     | Replacement-tail token cap (default: `800`).                                                                                        |
 | `--resume-smoke-test` | Run a real, tool-free loader canary that verifies returned session identity and exact prior corrective user message (default: off). |
 
 ### Subcommands
 
-| Command | Description |
-| ------- | ----------- |
-| `wash-session install [--force]` | Install the Claude Code slash command in the current project. |
-| `wash-session doctor` | Report Claude version, session location, and adapter compatibility. |
+| Command        | Description                                                                                                  |
+| -------------- | ------------------------------------------------------------------------------------------------------------ |
+| `/wash doctor` | Report the Wash version, Claude version, inferred project root, session location, and adapter compatibility. |
 
 ### Real compatibility canary
 
@@ -394,12 +369,12 @@ and disposable sessions are removed when the check finishes.
 
 ### Exit codes
 
-| Code | Meaning |
-| ---- | ------- |
-| `0` | Success / dry-run / help. |
-| `2` | Validation failed. |
-| `3` | Abort (unknown record in modified region / no clone possible). |
-| `4` | Usage error. |
+| Code | Meaning                                                        |
+| ---- | -------------------------------------------------------------- |
+| `0`  | Success / dry-run / help.                                      |
+| `2`  | Validation failed.                                             |
+| `3`  | Abort (unknown record in modified region / no clone possible). |
+| `4`  | Usage error.                                                   |
 
 ---
 
@@ -408,7 +383,7 @@ and disposable sessions are removed when the check finishes.
 - The original session is evidence — it is never modified.
 - The valid prefix is preserved exactly except for required clone identity and
   leaf reconciliation fields.
-- `/wash` cleans the *conversation*, not the *repository*. If the abandoned path
+- `/wash` cleans the _conversation_, not the _repository_. If the abandoned path
   left changes on disk, the replacement tail says so; revert or reconcile them
   before resuming.
 - The helper adds its backup and selected in-project manifest directories to
@@ -421,4 +396,5 @@ are regression data, not a held-out accuracy claim.
 
 See [docs/limitations.md](docs/limitations.md) for the full list of known
 limitations and [docs/compatibility.md](docs/compatibility.md) for the adapter
-support matrix.
+support matrix. Maintainers should follow the
+[hardening and release workflow](docs/hardening-workflow.md).

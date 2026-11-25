@@ -164,7 +164,7 @@ export function checkToolPairConsistency(cloneText: string): CheckResult {
     if (positions.length !== 1) failures.push(`${id}: ${positions.length} tool_use records`);
     const answer = results.get(id) ?? [];
     if (answer.length !== 1) failures.push(`${id}: ${answer.length} tool_result records`);
-    else if (answer[0] <= positions[0]) failures.push(`${id}: tool_result precedes tool_use`);
+    else if (answer[0]! <= positions[0]!) failures.push(`${id}: tool_result precedes tool_use`);
   }
   for (const [id, positions] of results) {
     if (!uses.has(id)) failures.push(`${id}: dangling tool_result at ${positions.join(",")}`);
@@ -182,7 +182,7 @@ export function checkOrdering(cloneText: string): CheckResult {
   const clone = readLines(cloneText);
   const seen = new Set<string>();
   for (let pos = 0; pos < clone.length; pos++) {
-    const r = clone[pos];
+    const r = clone[pos]!;
     if (r.index !== pos) {
       return { id: "ordering", ok: false, detail: `non-monotonic index at ${r.index}` };
     }
@@ -225,9 +225,10 @@ export function checkRemovedTailAbsent(
     if (uuid !== null && uuid !== undefined && cloneText.includes(uuid)) {
       leaked.push(uuid);
     }
-    if (record && cloneHashes.has(
-      createHash("sha256").update(neutralize(record.raw)).digest("hex"),
-    )) {
+    if (
+      record &&
+      cloneHashes.has(createHash("sha256").update(neutralize(record.raw)).digest("hex"))
+    ) {
       leaked.push(`record-hash:${i}`);
     }
   }
@@ -240,13 +241,8 @@ export function checkRemovedTailAbsent(
       };
 }
 
-export function checkSessionIdentity(
-  cloneText: string,
-  expectedSessionId: string,
-): CheckResult {
-  const bad = readLines(cloneText).filter(
-    (record) => record.sessionId !== expectedSessionId,
-  );
+export function checkSessionIdentity(cloneText: string, expectedSessionId: string): CheckResult {
+  const bad = readLines(cloneText).filter((record) => record.sessionId !== expectedSessionId);
   return bad.length === 0
     ? { id: "session-identity", ok: true, detail: "all records carry the clone session id" }
     : {
@@ -258,30 +254,36 @@ export function checkSessionIdentity(
 
 export function checkSchemaKnown(cloneText: string): CheckResult {
   const known = new Set([
-    "user", "assistant", "mode", "permission-mode", "file-history-snapshot",
-    "last-prompt", "system", "ai-title", "queue-operation", "attachment",
+    "user",
+    "assistant",
+    "mode",
+    "permission-mode",
+    "file-history-snapshot",
+    "last-prompt",
+    "system",
+    "ai-title",
+    "queue-operation",
+    "attachment",
   ]);
   const records = readLines(cloneText);
-  const unknown = records.filter(
-    (record) => record.type === null || !known.has(record.type),
-  );
+  const unknown = records.filter((record) => record.type === null || !known.has(record.type));
   if (unknown.length > 0) {
     return {
-        id: "schema-known",
-        ok: false,
-        detail: `unknown candidate record type(s) at: ${unknown.map((record) => record.index).join(", ")}`,
+      id: "schema-known",
+      ok: false,
+      detail: `unknown candidate record type(s) at: ${unknown.map((record) => record.index).join(", ")}`,
     };
   }
 
   const failures: string[] = [];
   const versions = new Set<string>();
   const validContent = (value: unknown): boolean =>
-    typeof value === "string" || (
-      Array.isArray(value) && value.every((block) => {
+    typeof value === "string" ||
+    (Array.isArray(value) &&
+      value.every((block) => {
         if (block === null || typeof block !== "object") return false;
         return typeof (block as { type?: unknown }).type === "string";
-      })
-    );
+      }));
   for (const record of records) {
     const p = record.parsed;
     if (!record.sessionId) failures.push(`${record.index}: missing sessionId`);
@@ -334,20 +336,25 @@ export function checkSchemaKnown(cloneText: string): CheckResult {
     : { id: "schema-known", ok: false, detail: failures.join("; ") };
 }
 
-export function checkEffectiveLeaf(
-  cloneText: string,
-  expectedLeafUuid: string,
-): CheckResult {
+export function checkEffectiveLeaf(cloneText: string, expectedLeafUuid: string): CheckResult {
   const records = readLines(cloneText);
   const messages = records.filter((record) => record.isMessage && record.uuid !== null);
   const byUuid = new Map(messages.map((record) => [record.uuid as string, record]));
   const leaf = byUuid.get(expectedLeafUuid);
   if (!leaf) {
-    return { id: "effective-leaf", ok: false, detail: `expected leaf ${expectedLeafUuid} is missing` };
+    return {
+      id: "effective-leaf",
+      ok: false,
+      detail: `expected leaf ${expectedLeafUuid} is missing`,
+    };
   }
   const children = messages.filter((record) => record.parentUuid === expectedLeafUuid);
   if (children.length > 0) {
-    return { id: "effective-leaf", ok: false, detail: `expected leaf has ${children.length} child message(s)` };
+    return {
+      id: "effective-leaf",
+      ok: false,
+      detail: `expected leaf has ${children.length} child message(s)`,
+    };
   }
   let cursor: ValRecord | undefined = leaf;
   const walked = new Set<string>();
@@ -359,15 +366,23 @@ export function checkEffectiveLeaf(
     if (cursor.parentUuid === null || cursor.parentUuid === "") break;
     cursor = byUuid.get(cursor.parentUuid);
     if (!cursor) {
-      return { id: "effective-leaf", ok: false, detail: "active leaf is not reachable from a root" };
+      return {
+        id: "effective-leaf",
+        ok: false,
+        detail: "active leaf is not reachable from a root",
+      };
     }
   }
   const lastPrompts = records.filter((record) => record.type === "last-prompt");
   if (lastPrompts.length > 1) {
     return { id: "effective-leaf", ok: false, detail: "multiple effective last-prompt records" };
   }
-  if (lastPrompts.length === 1 && lastPrompts[0].leafUuid !== expectedLeafUuid) {
-    return { id: "effective-leaf", ok: false, detail: "last-prompt does not point at the intended leaf" };
+  if (lastPrompts.length === 1 && lastPrompts[0]!.leafUuid !== expectedLeafUuid) {
+    return {
+      id: "effective-leaf",
+      ok: false,
+      detail: "last-prompt does not point at the intended leaf",
+    };
   }
   return { id: "effective-leaf", ok: true, detail: "intended leaf is reachable and terminal" };
 }
@@ -391,20 +406,41 @@ export function checkManifestIntegrity(
     integrity?.["clone_sha256"] === cloneHash &&
     integrity?.["source_snapshot_sha256"] === sourceHash;
   return ok
-    ? { id: "manifest-integrity", ok: true, detail: "manifest hashes bind source snapshot and clone" }
-    : { id: "manifest-integrity", ok: false, detail: "manifest artifact hashes do not match bytes" };
+    ? {
+        id: "manifest-integrity",
+        ok: true,
+        detail: "manifest hashes bind source snapshot and clone",
+      }
+    : {
+        id: "manifest-integrity",
+        ok: false,
+        detail: "manifest artifact hashes do not match bytes",
+      };
 }
 
 export function checkReplacementPresent(
   cloneText: string,
   tail: ReplacementTail,
+  expectedLeafUuid: string,
 ): CheckResult {
+  const end = cloneText.endsWith("\n") ? cloneText.length - 1 : cloneText.length;
+  const start = cloneText.lastIndexOf("\n", end - 1) + 1;
+  const leaf = readLines(cloneText.slice(start, end))[0];
+  const message = leaf?.parsed["message"];
   const present =
-    cloneText.includes(JSON.stringify(tail.syntheticUserMessage).slice(1, -1)) ||
-    cloneText.includes(tail.syntheticUserMessage);
+    leaf?.type === "user" &&
+    leaf.uuid === expectedLeafUuid &&
+    message !== null &&
+    typeof message === "object" &&
+    str(message as Record<string, unknown>, "role") === "user" &&
+    str(message as Record<string, unknown>, "content") === tail.syntheticUserMessage;
   return present
-    ? { id: "replacement-present", ok: true, detail: "synthetic tail present" }
-    : { id: "replacement-present", ok: false, detail: "synthetic tail missing from clone" };
+    ? { id: "replacement-present", ok: true, detail: "approved user text matches the final leaf" }
+    : {
+        id: "replacement-present",
+        ok: false,
+        detail: "final record is not the expected user leaf with the approved text",
+      };
 }
 
 export function checkNoForbiddenFraming(tail: ReplacementTail): CheckResult {
@@ -435,15 +471,14 @@ export function checkClaimProvenance(
       failures.push(`${claim.id}: claim text is absent from replacement tail`);
     }
     if (claim.origin !== "transcript") {
-      if (claim.evidence.length > 0) failures.push(`${claim.id}: user-owned claim carries transcript evidence`);
+      if (claim.evidence.length > 0)
+        failures.push(`${claim.id}: user-owned claim carries transcript evidence`);
       continue;
     }
     if (claim.evidence.length === 0) failures.push(`${claim.id}: transcript claim lacks evidence`);
     for (const evidence of claim.evidence) {
       const raw = sourceLines[evidence.recordIndex];
-      const actual = raw === undefined
-        ? null
-        : createHash("sha256").update(raw).digest("hex");
+      const actual = raw === undefined ? null : createHash("sha256").update(raw).digest("hex");
       if (actual !== evidence.sourceRecordSha256) {
         failures.push(`${claim.id}: evidence mismatch at record ${evidence.recordIndex}`);
       }
@@ -516,9 +551,10 @@ export async function checkOriginalUnmodified(
       ? {
           id: "original-unmodified",
           ok: true,
-          detail: current.length === snapshotBytes.length
-            ? "source equals immutable snapshot"
-            : "source changed only by append; immutable snapshot remains an exact byte prefix",
+          detail:
+            current.length === snapshotBytes.length
+              ? "source equals immutable snapshot"
+              : "source changed only by append; immutable snapshot remains an exact byte prefix",
         }
       : {
           id: "original-unmodified",

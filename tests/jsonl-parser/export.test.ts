@@ -31,9 +31,7 @@ describe("parseExport — exported transcript → ordered turns + ≥1 correctio
     const text = "User: do a thing\nAssistant: line one\nline two\nUser: ok";
     const t = parseExport(text, deps);
     expect(t.records[1].type).toBe("assistant");
-    expect((t.records[1].parsed as { text: string }).text).toBe(
-      "line one\nline two",
-    );
+    expect((t.records[1].parsed as { text: string }).text).toBe("line one\nline two");
   });
 });
 

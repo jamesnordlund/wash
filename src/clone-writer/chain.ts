@@ -1,7 +1,5 @@
 import type { Clock, UuidGen } from "../core/index.js";
-import type {
-  ParsedTranscript,
-} from "../transcript-model/index.js";
+import type { ParsedTranscript } from "../transcript-model/index.js";
 import type { ReplacementTail } from "../replacement-tail/index.js";
 
 /**
@@ -28,8 +26,7 @@ export function rewriteSessionId(
 function rewriteLeafUuid(raw: string, newLeafUuid: string): string {
   return raw.replace(
     /("leafUuid":")([^"]*)(")/,
-    (_m, pre: string, _old: string, post: string) =>
-      `${pre}${newLeafUuid}${post}`,
+    (_m, pre: string, _old: string, post: string) => `${pre}${newLeafUuid}${post}`,
   );
 }
 
@@ -57,13 +54,16 @@ function buildUserRecord(
   timestamp: string,
   content: string,
 ): string {
-  const template = [...transcript.records].reverse().find((record) =>
-    record.type === "user" &&
-    record.isMessage &&
-    record.toolResultIds.length === 0 &&
-    record.parsed !== null &&
-    typeof record.parsed === "object"
-  );
+  const template = [...transcript.records]
+    .reverse()
+    .find(
+      (record) =>
+        record.type === "user" &&
+        record.isMessage &&
+        record.toolResultIds.length === 0 &&
+        record.parsed !== null &&
+        typeof record.parsed === "object",
+    );
   if (!template) {
     throw new Error("claude-session-adapter: no native external user record template");
   }
@@ -103,9 +103,10 @@ export function chainSyntheticRecords(
   clock: Clock,
 ): ChainResult {
   const records = transcript.records;
-  const parentOfFirstSynthetic = [...records.slice(0, preserveThroughIndex + 1)]
-    .reverse()
-    .find((record) => record.isMessage && record.uuid !== null)?.uuid ?? null;
+  const parentOfFirstSynthetic =
+    [...records.slice(0, preserveThroughIndex + 1)]
+      .reverse()
+      .find((record) => record.isMessage && record.uuid !== null)?.uuid ?? null;
   const timestamp = clock.now().toISOString();
 
   const synthetic: SyntheticRecord[] = [];
@@ -128,6 +129,7 @@ export function chainSyntheticRecords(
   const preserved: PreservedLine[] = [];
   for (let i = 0; i <= preserveThroughIndex; i++) {
     const rec = records[i];
+    if (!rec) throw new Error(`preserve boundary ${preserveThroughIndex} exceeds transcript`);
     let raw = rewriteSessionId(rec.raw, rec.sessionId, newSessionId);
     if (rec.type === "last-prompt") {
       raw = rewriteLeafUuid(raw, finalLeafUuid);

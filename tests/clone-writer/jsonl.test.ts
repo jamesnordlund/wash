@@ -62,7 +62,9 @@ describe("JsonlCloneWriter (Tests 9, 10, 11, 25 + HIGHEST-RISK)", () => {
 
     const { parsed } = await readClone(result.clonePath);
     for (let i = 0; i <= 1; i++) {
-      const expected = transcript.records[i].raw.split('"sessionId":"sess-cr"').join(`"sessionId":"${NEW_SESSION_ID}"`);
+      const expected = transcript.records[i].raw
+        .split('"sessionId":"sess-cr"')
+        .join(`"sessionId":"${NEW_SESSION_ID}"`);
       expect(parsed.records[i].raw).toBe(expected);
       // The CR byte from CRLF survives untouched.
       expect(parsed.records[i].raw.endsWith("\r")).toBe(true);
@@ -248,9 +250,11 @@ describe("JsonlCloneWriter (Tests 9, 10, 11, 25 + HIGHEST-RISK)", () => {
 
     const { parsed } = await readClone(result.clonePath);
     expect(parsed.records.some((r) => r.type === "unknown")).toBe(false);
-    expect(parsed.records.some(
-      (r) => (r.parsed as { type?: unknown } | null)?.type === "wash-provenance",
-    )).toBe(false);
+    expect(
+      parsed.records.some(
+        (r) => (r.parsed as { type?: unknown } | null)?.type === "wash-provenance",
+      ),
+    ).toBe(false);
   });
 
   it("clone filename stem == newSessionId", async () => {

@@ -26,13 +26,16 @@ describe("claude-jsonl adapter recognition", () => {
   });
 
   it("abstains when no native external-user record can template the corrective turn", () => {
-    const transcript = parseJsonl(JSON.stringify({
-      type: "assistant",
-      uuid: "a1",
-      parentUuid: null,
-      sessionId: "s",
-      message: { role: "assistant", content: "hi" },
-    }) + "\n", { logger: silentLogger });
+    const transcript = parseJsonl(
+      JSON.stringify({
+        type: "assistant",
+        uuid: "a1",
+        parentUuid: null,
+        sessionId: "s",
+        message: { role: "assistant", content: "hi" },
+      }) + "\n",
+      { logger: silentLogger },
+    );
     expect(recognizeClaudeSession(transcript).reasons.join(" ")).toMatch(/external user/i);
   });
 

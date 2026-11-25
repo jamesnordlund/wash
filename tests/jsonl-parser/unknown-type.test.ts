@@ -19,18 +19,13 @@ describe("parseJsonl — unknown event types don't crash parsing", () => {
   });
 
   it("tolerates an unknown type in the prefix fixture without throwing", () => {
-    expect(() =>
-      parseJsonl(loadFixture("unknown-type-in-prefix.jsonl"), deps),
-    ).not.toThrow();
+    expect(() => parseJsonl(loadFixture("unknown-type-in-prefix.jsonl"), deps)).not.toThrow();
     const t = parseJsonl(loadFixture("unknown-type-in-prefix.jsonl"), deps);
     expect(t.schemaFingerprint.observed_record_types).toContain("unknown");
   });
 
   it("tolerates an unknown type in the modified-region fixture (abort deferred to the pipeline)", () => {
-    const t = parseJsonl(
-      loadFixture("unknown-type-in-modified-region.jsonl"),
-      deps,
-    );
+    const t = parseJsonl(loadFixture("unknown-type-in-modified-region.jsonl"), deps);
     expect(t.records.some((r) => r.type === "unknown")).toBe(true);
   });
 });

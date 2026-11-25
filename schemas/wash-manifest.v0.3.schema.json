@@ -1,0 +1,343 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jamesnordlund/wash/schemas/wash-manifest.v0.3.schema.json",
+  "title": "Wash audit manifest v0.3",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "created_at",
+    "mode",
+    "source_session",
+    "whitewashed_session",
+    "boundary",
+    "replacement_tail",
+    "evidence_backed_claims",
+    "verified_facts",
+    "failed_paths_to_avoid",
+    "corrected_conclusions",
+    "open_questions",
+    "relevant_files",
+    "commands_and_tests",
+    "repo_state",
+    "schema_fingerprint",
+    "disk_reconciliation",
+    "distillation",
+    "analyzer_sampling",
+    "session_adapter",
+    "artifact_integrity"
+  ],
+  "properties": {
+    "version": { "const": "0.3" },
+    "created_at": { "type": "string", "format": "date-time" },
+    "mode": { "$ref": "#/$defs/mode" },
+    "source_session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "path", "session_id"],
+      "properties": {
+        "type": { "enum": ["jsonl", "export", "api", "unknown"] },
+        "path": { "$ref": "#/$defs/nullableString" },
+        "session_id": { "$ref": "#/$defs/nullableString" }
+      }
+    },
+    "whitewashed_session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "session_id", "resume_command"],
+      "properties": {
+        "path": { "$ref": "#/$defs/nullableString" },
+        "session_id": { "$ref": "#/$defs/nullableString" },
+        "resume_command": { "$ref": "#/$defs/nullableString" }
+      }
+    },
+    "boundary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "strategy",
+        "selected_boundary_id",
+        "confidence",
+        "force_review",
+        "confidence_reasons",
+        "preserve_through",
+        "remove_from",
+        "evidence",
+        "risks",
+        "alternatives",
+        "impact"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": ["default", "conservative", "aggressive", "hinted", "explicit", "auto"]
+        },
+        "selected_boundary_id": { "type": "string", "minLength": 1 },
+        "confidence": { "$ref": "#/$defs/confidence" },
+        "force_review": { "type": "boolean" },
+        "confidence_reasons": { "$ref": "#/$defs/stringArray" },
+        "preserve_through": { "$ref": "#/$defs/endpoint" },
+        "remove_from": { "$ref": "#/$defs/endpoint" },
+        "evidence": { "$ref": "#/$defs/stringArray" },
+        "risks": { "$ref": "#/$defs/stringArray" },
+        "alternatives": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["boundary_id", "description", "tradeoff", "preserve_through_index"],
+            "properties": {
+              "boundary_id": { "type": "string", "minLength": 1 },
+              "description": { "type": "string" },
+              "tradeoff": { "type": "string" },
+              "preserve_through_index": { "type": "integer", "minimum": -1 }
+            }
+          }
+        },
+        "impact": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "records_removed",
+            "logical_turns_removed",
+            "user_turns_removed",
+            "estimated_tokens_removed",
+            "logical_turn_fraction",
+            "user_turn_fraction",
+            "estimated_token_fraction"
+          ],
+          "properties": {
+            "records_removed": { "$ref": "#/$defs/nonnegativeInteger" },
+            "logical_turns_removed": { "$ref": "#/$defs/nonnegativeInteger" },
+            "user_turns_removed": { "$ref": "#/$defs/nonnegativeInteger" },
+            "estimated_tokens_removed": { "$ref": "#/$defs/nonnegativeInteger" },
+            "logical_turn_fraction": { "$ref": "#/$defs/fraction" },
+            "user_turn_fraction": { "$ref": "#/$defs/fraction" },
+            "estimated_token_fraction": { "$ref": "#/$defs/fraction" }
+          }
+        }
+      }
+    },
+    "replacement_tail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "synthetic_user_message",
+        "synthetic_assistant_message",
+        "records_written",
+        "active_context_mentions_prior_agent_failure",
+        "claim_ids"
+      ],
+      "properties": {
+        "synthetic_user_message": { "type": "string", "minLength": 1 },
+        "synthetic_assistant_message": { "$ref": "#/$defs/nullableString" },
+        "records_written": { "type": "integer", "minimum": 1 },
+        "active_context_mentions_prior_agent_failure": { "const": false },
+        "claim_ids": { "$ref": "#/$defs/stringArray" }
+      }
+    },
+    "evidence_backed_claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "text", "origin", "evidence"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "kind": {
+            "enum": ["verified-fact", "failed-path", "canonical-direction", "user-constraint"]
+          },
+          "text": { "type": "string", "minLength": 1 },
+          "origin": { "enum": ["transcript", "user-hint", "reviewer"] },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["record_index", "source_record_sha256"],
+              "properties": {
+                "record_index": { "$ref": "#/$defs/nonnegativeInteger" },
+                "source_record_sha256": { "$ref": "#/$defs/sha256" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "verified_facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["claim", "evidence", "confidence", "record_index"],
+        "properties": {
+          "claim": { "type": "string" },
+          "evidence": { "type": "string" },
+          "confidence": { "$ref": "#/$defs/confidence" },
+          "record_index": { "$ref": "#/$defs/nonnegativeInteger" }
+        }
+      }
+    },
+    "failed_paths_to_avoid": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "why_bad", "evidence", "record_index", "repo_cleanup_needed"],
+        "properties": {
+          "path": { "type": "string" },
+          "why_bad": { "type": "string" },
+          "evidence": { "type": "string" },
+          "record_index": { "$ref": "#/$defs/nonnegativeInteger" },
+          "repo_cleanup_needed": { "$ref": "#/$defs/triState" }
+        }
+      }
+    },
+    "corrected_conclusions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["wrong_conclusion", "corrected_conclusion", "evidence", "record_index"],
+        "properties": {
+          "wrong_conclusion": { "type": "string" },
+          "corrected_conclusion": { "type": "string" },
+          "evidence": { "type": "string" },
+          "record_index": { "$ref": "#/$defs/nonnegativeInteger" }
+        }
+      }
+    },
+    "open_questions": { "$ref": "#/$defs/stringArray" },
+    "relevant_files": { "$ref": "#/$defs/stringArray" },
+    "commands_and_tests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command", "result", "notes", "record_index"],
+        "properties": {
+          "command": { "type": "string" },
+          "result": { "enum": ["pass", "fail", "unknown"] },
+          "notes": { "type": "string" },
+          "record_index": { "$ref": "#/$defs/nonnegativeInteger" }
+        }
+      }
+    },
+    "repo_state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["branch", "git_status", "changed_files", "recent_commits"],
+      "properties": {
+        "branch": { "$ref": "#/$defs/nullableString" },
+        "git_status": { "$ref": "#/$defs/nullableString" },
+        "changed_files": { "$ref": "#/$defs/stringArray" },
+        "recent_commits": { "$ref": "#/$defs/stringArray" }
+      }
+    },
+    "schema_fingerprint": { "$ref": "#/$defs/fingerprint" },
+    "disk_reconciliation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "working_tree_contains_failed_path_changes",
+        "action_taken",
+        "described_in_replacement_tail"
+      ],
+      "properties": {
+        "working_tree_contains_failed_path_changes": { "$ref": "#/$defs/triState" },
+        "action_taken": { "enum": ["none", "user_reverted", "stashed", "kept"] },
+        "described_in_replacement_tail": { "type": "boolean" }
+      }
+    },
+    "distillation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prefix_distilled", "tail_replaced", "happy_path_rewrite"],
+      "properties": {
+        "prefix_distilled": { "type": "boolean" },
+        "tail_replaced": { "type": "boolean" },
+        "happy_path_rewrite": { "type": "boolean" }
+      }
+    },
+    "analyzer_sampling": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "requestedSamples",
+            "completedSamples",
+            "schemaValidSamples",
+            "onsetSamples",
+            "cleanSamples",
+            "invalidSamples",
+            "consensusFractionOfAllRequested",
+            "consensusFractionOfValid"
+          ],
+          "properties": {
+            "requestedSamples": { "$ref": "#/$defs/nonnegativeInteger" },
+            "completedSamples": { "$ref": "#/$defs/nonnegativeInteger" },
+            "schemaValidSamples": { "$ref": "#/$defs/nonnegativeInteger" },
+            "onsetSamples": { "$ref": "#/$defs/nonnegativeInteger" },
+            "cleanSamples": { "$ref": "#/$defs/nonnegativeInteger" },
+            "invalidSamples": { "$ref": "#/$defs/nonnegativeInteger" },
+            "consensusFractionOfAllRequested": { "$ref": "#/$defs/fraction" },
+            "consensusFractionOfValid": { "$ref": "#/$defs/fraction" }
+          }
+        }
+      ]
+    },
+    "session_adapter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "compatibility_policy", "detected_claude_version", "tested_version"],
+      "properties": {
+        "name": { "const": "claude-jsonl" },
+        "compatibility_policy": { "const": "structural-fingerprint" },
+        "detected_claude_version": { "$ref": "#/$defs/nullableString" },
+        "tested_version": { "type": "boolean" }
+      }
+    },
+    "artifact_integrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["algorithm", "source_snapshot_sha256", "clone_sha256"],
+      "properties": {
+        "algorithm": { "const": "sha256" },
+        "source_snapshot_sha256": { "$ref": "#/$defs/nullableSha256" },
+        "clone_sha256": { "$ref": "#/$defs/nullableSha256" }
+      }
+    }
+  },
+  "$defs": {
+    "confidence": { "enum": ["low", "medium", "high"] },
+    "endpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["message_index", "summary"],
+      "properties": {
+        "message_index": { "type": "integer", "minimum": -1 },
+        "summary": { "type": "string" }
+      }
+    },
+    "fingerprint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cli_version", "observed_record_types"],
+      "properties": {
+        "cli_version": { "$ref": "#/$defs/nullableString" },
+        "observed_record_types": { "$ref": "#/$defs/stringArray" }
+      }
+    },
+    "fraction": { "type": "number", "minimum": 0, "maximum": 1 },
+    "mode": { "enum": ["open", "closed", "auto"] },
+    "nonnegativeInteger": { "type": "integer", "minimum": 0 },
+    "nullableSha256": {
+      "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/sha256" }]
+    },
+    "nullableString": { "type": ["string", "null"] },
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "stringArray": { "type": "array", "items": { "type": "string" } },
+    "triState": { "enum": ["yes", "no", "unknown"] }
+  }
+}

@@ -5,7 +5,6 @@ exports[`generateTail — closed mode > matches the closed-mode snapshot 1`] = `
 
 Use this as the canonical direction:
 - keep the parser line-based and add a thin classifier
-- the resume smoke test passed on the reconstructed clone
 
 Do not revisit:
 - rewriting the parser as a state machine

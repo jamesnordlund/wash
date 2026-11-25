@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jamesnordlund/wash/evaluation/result.v1.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "corpus", "backend", "predictions", "metrics", "gates"],
+  "properties": {
+    "version": { "const": 1 },
+    "corpus": { "type": "string" },
+    "backend": { "enum": ["heuristic", "model"] },
+    "predictions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "predictedOnsetTurn",
+          "unsupportedClaims",
+          "totalClaims",
+          "humanChangedBoundary",
+          "humanChangedTail",
+          "resumeSucceeded"
+        ],
+        "properties": {
+          "id": { "type": "string" },
+          "predictedOnsetTurn": {
+            "type": ["integer", "null"],
+            "minimum": 1
+          },
+          "unsupportedClaims": { "type": "integer", "minimum": 0 },
+          "totalClaims": { "type": "integer", "minimum": 0 },
+          "humanChangedBoundary": { "type": "boolean" },
+          "humanChangedTail": { "type": "boolean" },
+          "resumeSucceeded": { "type": ["boolean", "null"] },
+          "latencyMs": { "type": "number", "minimum": 0 },
+          "costUsd": { "type": "number", "minimum": 0 }
+        }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "labeledSessions",
+        "cleanSessions",
+        "contaminatedSessions",
+        "falsePositives",
+        "falseNegatives",
+        "acceptableBoundaries",
+        "meanEarlyErrorTurns",
+        "meanLateErrorTurns",
+        "asymmetricBoundaryLoss",
+        "unsupportedFactRate",
+        "boundaryChangeRate",
+        "tailChangeRate",
+        "realResumeSuccessRate",
+        "meanLatencyMs",
+        "meanCostUsd"
+      ],
+      "properties": {
+        "labeledSessions": { "$ref": "#/$defs/nonnegativeInteger" },
+        "cleanSessions": { "$ref": "#/$defs/nonnegativeInteger" },
+        "contaminatedSessions": { "$ref": "#/$defs/nonnegativeInteger" },
+        "falsePositives": { "$ref": "#/$defs/nonnegativeInteger" },
+        "falseNegatives": { "$ref": "#/$defs/nonnegativeInteger" },
+        "acceptableBoundaries": { "$ref": "#/$defs/nonnegativeInteger" },
+        "meanEarlyErrorTurns": { "$ref": "#/$defs/nonnegativeNumber" },
+        "meanLateErrorTurns": { "$ref": "#/$defs/nonnegativeNumber" },
+        "asymmetricBoundaryLoss": { "$ref": "#/$defs/nonnegativeNumber" },
+        "unsupportedFactRate": { "$ref": "#/$defs/fraction" },
+        "boundaryChangeRate": { "$ref": "#/$defs/fraction" },
+        "tailChangeRate": { "$ref": "#/$defs/fraction" },
+        "realResumeSuccessRate": { "$ref": "#/$defs/nullableFraction" },
+        "meanLatencyMs": { "$ref": "#/$defs/nullableNonnegativeNumber" },
+        "meanCostUsd": { "$ref": "#/$defs/nullableNonnegativeNumber" }
+      }
+    },
+    "gates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passed", "failures"],
+      "properties": {
+        "passed": { "type": "boolean" },
+        "failures": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  },
+  "$defs": {
+    "fraction": { "type": "number", "minimum": 0, "maximum": 1 },
+    "nonnegativeInteger": { "type": "integer", "minimum": 0 },
+    "nonnegativeNumber": { "type": "number", "minimum": 0 },
+    "nullableFraction": {
+      "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/fraction" }]
+    },
+    "nullableNonnegativeNumber": {
+      "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/nonnegativeNumber" }]
+    }
+  }
+}

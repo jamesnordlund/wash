@@ -1,7 +1,6 @@
-import type { Clock, UuidGen, Logger, WashOptions } from "../core/index.js";
+import type { Clock, UuidGen, Logger } from "../core/index.js";
 import type { ParsedTranscript } from "../transcript-model/index.js";
 import type { ReplacementTail } from "../replacement-tail/index.js";
-import { JsonlCloneWriter } from "./jsonl-writer.js";
 
 /**
  * Structural view of the discovery module's `SessionSource`. Declared here so the
@@ -52,25 +51,13 @@ export interface CloneWriterDeps {
 }
 
 export interface CloneWriter {
-  readonly kind: "jsonl" | "fork-session" | "continuation-fallback";
   stage(req: CloneRequest, deps: CloneWriterDeps): Promise<StagedCloneResult>;
   publish(staged: StagedCloneResult, deps: CloneWriterDeps): Promise<CloneResult>;
   discard(staged: StagedCloneResult, deps: CloneWriterDeps): Promise<void>;
   retract(published: CloneResult, deps: CloneWriterDeps): Promise<void>;
 }
 
-/**
- * Pick the clone writer. The JSONL clone writer is primary; the degraded
- * continuation fallback is selected only for non-JSONL sources (export/stdin),
- * where a resumable clone cannot be minted.
- */
-export function selectCloneWriter(opts: WashOptions): CloneWriter {
-  void opts;
-  return JsonlCloneWriter;
-}
-
 export { JsonlCloneWriter } from "./jsonl-writer.js";
-export { ContinuationFallbackWriter, ForkSessionAdapter } from "./fallback.js";
 export {
   CLAUDE_SESSION_ADAPTER,
   isTestedClaudeVersion,

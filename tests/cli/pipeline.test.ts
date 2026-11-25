@@ -1,19 +1,20 @@
 import { describe, it, expect, vi } from "vitest";
 import { appendFile, mkdir, readdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { run } from "../../src/cli/index.js";
 import { stageInput, tempCwd, baseDeps } from "./helpers.js";
 import type { RunDeps } from "../../src/cli/index.js";
 import { JsonlCloneWriter, type CloneWriter } from "../../src/clone-writer/index.js";
+import { resolveProjectSessionDir } from "../../src/session-discovery/index.js";
+import { loadFixture } from "../fixtures/load.js";
 
 function captureStdout() {
   const lines: string[] = [];
-  const spy = vi
-    .spyOn(process.stdout, "write")
-    .mockImplementation((chunk: string | Uint8Array) => {
-      lines.push(chunk.toString());
-      return true;
-    });
+  const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
+    lines.push(chunk.toString());
+    return true;
+  });
   return { lines, restore: () => spy.mockRestore() };
 }
 
@@ -59,12 +60,72 @@ describe("run pipeline end-to-end (happy path)", () => {
     expect(backups.length).toBe(1);
     const backupPath = join(washesDir, "backups", backups[0]);
     await expectPrivateFile(backupPath);
-    await expectPrivateFile(join(washesDir, entries.find((e) => e.endsWith("-wash.json"))!));
+    await expectPrivateFile(
+      join(
+        washesDir,
+        entries.find((e) => e.endsWith("-wash.json"))!,
+      ),
+    );
     await expectPrivateFile(join(originalPath, "..", "u-0.jsonl"));
     expect(await readFile(originalPath, "utf8")).toContain("sess-uc");
 
     await cleanIn();
     await cleanCwd();
+  });
+
+  it("owns artifacts under an explicit project root, not the invocation directory", async () => {
+    const { originalPath, cleanup: cleanIn } = await stageInput("user-correction.jsonl");
+    const { cwd: invocationCwd, cleanup: cleanInvocation } = await tempCwd();
+    const { cwd: projectRoot, cleanup: cleanProject } = await tempCwd();
+    const deps = baseDeps(invocationCwd, {
+      boundaryCandidates: [
+        { idealIndex: 1, confidence: "high", summary: "onset", evidence: ["e"] },
+      ],
+    });
+
+    const { restore } = captureStdout();
+    const code = await run(
+      ["--input", originalPath, "--project-root", projectRoot, "--heuristics-only"],
+      deps,
+    );
+    restore();
+
+    expect(code).toBe(0);
+    await expect(stat(join(projectRoot, ".claude", "washes"))).resolves.toBeTruthy();
+    await expect(stat(join(invocationCwd, ".claude"))).rejects.toMatchObject({ code: "ENOENT" });
+
+    await cleanIn();
+    await cleanInvocation();
+    await cleanProject();
+  });
+
+  it("discovers the root project session when invoked from a Git subdirectory", async () => {
+    const { cwd: projectRoot, cleanup: cleanProject } = await tempCwd();
+    const { cwd: homeDir, cleanup: cleanHome } = await tempCwd();
+    execFileSync("git", ["init", "-q"], { cwd: projectRoot });
+    const nested = join(projectRoot, "packages", "api");
+    await mkdir(nested, { recursive: true });
+    const sessionDir = resolveProjectSessionDir(projectRoot, homeDir);
+    await mkdir(sessionDir, { recursive: true });
+    await writeFile(join(sessionDir, "active.jsonl"), loadFixture("user-correction.jsonl"), "utf8");
+    const deps = baseDeps(nested, {
+      boundaryCandidates: [
+        { idealIndex: 1, confidence: "high", summary: "onset", evidence: ["e"] },
+      ],
+    });
+    deps.homeDir = homeDir;
+    deps.activeSessionId = "active";
+
+    const { restore } = captureStdout();
+    const code = await run(["--input", "auto", "--heuristics-only"], deps);
+    restore();
+
+    expect(code).toBe(0);
+    await expect(stat(join(projectRoot, ".claude", "washes"))).resolves.toBeTruthy();
+    await expect(stat(join(nested, ".claude"))).rejects.toMatchObject({ code: "ENOENT" });
+
+    await cleanProject();
+    await cleanHome();
   });
 
   it("scrubs forbidden framing from analyzer items so the gate passes cleanly (no framing in clone)", async () => {
@@ -100,14 +161,26 @@ describe("run pipeline end-to-end (happy path)", () => {
     await cleanCwd();
   });
 
-  it("discards a corrupt staged candidate without ever creating the final session path", async () => {
+  it.each([
+    ["invalid JSON", "jsonl-syntax"],
+    ["extra text in the synthetic user leaf", "replacement-present"],
+  ])("rejects a staged candidate with %s before publication", async (mutation, failedCheck) => {
     const { originalPath, cleanup: cleanIn } = await stageInput("user-correction.jsonl");
     const { cwd, cleanup: cleanCwd } = await tempCwd();
     const corruptingWriter: CloneWriter = {
       ...JsonlCloneWriter,
+      publish: vi.fn(JsonlCloneWriter.publish),
       async stage(req, writerDeps) {
         const staged = await JsonlCloneWriter.stage(req, writerDeps);
-        await appendFile(staged.candidatePath, "not-json\n");
+        if (mutation === "invalid JSON") {
+          await appendFile(staged.candidatePath, "not-json\n");
+        } else {
+          const lines = (await readFile(staged.candidatePath, "utf8")).split("\n");
+          lines.pop();
+          const leaf = JSON.parse(lines.pop()!);
+          leaf.message.content += " Additional unapproved text.";
+          await writeFile(staged.candidatePath, [...lines, JSON.stringify(leaf), ""].join("\n"));
+        }
         return staged;
       },
     };
@@ -122,12 +195,19 @@ describe("run pipeline end-to-end (happy path)", () => {
     const code = await run(["--input", originalPath, "--heuristics-only"], deps);
     restore();
     expect(code).toBe(2);
+    const failures = deps.lines.filter((line) => line.includes("FAIL "));
+    expect(failures).toContainEqual(expect.stringContaining(`FAIL ${failedCheck}:`));
+    if (failedCheck === "replacement-present") expect(failures).toHaveLength(1);
+    expect(corruptingWriter.publish).not.toHaveBeenCalled();
     expect(await readdir(join(originalPath, ".."))).toEqual(["sess.jsonl"]);
-    expect((await readdir(join(cwd, ".claude", "washes"))).some(
-      (entry) => entry.includes("manifest-stage") || entry.endsWith("-wash.json"),
-    )).toBe(false);
-    await expect(stat(join(cwd, ".claude", "washes", "backups")))
-      .rejects.toMatchObject({ code: "ENOENT" });
+    expect(
+      (await readdir(join(cwd, ".claude", "washes"))).some(
+        (entry) => entry.includes("manifest-stage") || entry.endsWith("-wash.json"),
+      ),
+    ).toBe(false);
+    await expect(stat(join(cwd, ".claude", "washes", "backups"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
 
     await cleanIn();
     await cleanCwd();
@@ -145,10 +225,10 @@ describe("run pipeline end-to-end (happy path)", () => {
       // The reviewed target is never exposed for the canary. A distinct,
       // disposable session is loader-tested and then retracted.
       expect(sessionId).not.toBe("u-0");
-      await expect(stat(join(originalPath, "..", "u-0.jsonl")))
-        .rejects.toMatchObject({ code: "ENOENT" });
-      await expect(stat(join(originalPath, "..", `${sessionId}.jsonl`)))
-        .resolves.toBeTruthy();
+      await expect(stat(join(originalPath, "..", "u-0.jsonl"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      await expect(stat(join(originalPath, "..", `${sessionId}.jsonl`))).resolves.toBeTruthy();
       return false;
     };
     const { restore } = captureStdout();
@@ -159,8 +239,9 @@ describe("run pipeline end-to-end (happy path)", () => {
     restore();
     expect(code).toBe(2);
     expect(await readdir(join(originalPath, ".."))).toEqual(["sess.jsonl"]);
-    await expect(stat(join(cwd, ".claude", "washes", "backups")))
-      .rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(join(cwd, ".claude", "washes", "backups"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
 
     await cleanIn();
     await cleanCwd();
@@ -176,16 +257,17 @@ describe("run pipeline end-to-end (happy path)", () => {
       ],
     });
     const { restore } = captureStdout();
-    expect(await run([
-      "--input", originalPath,
-      "--heuristics-only",
-      "--output-dir", "blocked-output",
-    ], deps)).toBe(2);
+    expect(
+      await run(
+        ["--input", originalPath, "--heuristics-only", "--output-dir", "blocked-output"],
+        deps,
+      ),
+    ).toBe(2);
     restore();
     expect(await readdir(join(originalPath, ".."))).toEqual(["sess.jsonl"]);
-    expect((await readdir(join(originalPath, ".."))).some(
-      (entry) => entry.startsWith(".wash-stage-"),
-    )).toBe(false);
+    expect(
+      (await readdir(join(originalPath, ".."))).some((entry) => entry.startsWith(".wash-stage-")),
+    ).toBe(false);
     await cleanIn();
     await cleanCwd();
   });
@@ -216,18 +298,21 @@ describe("run pipeline end-to-end (happy path)", () => {
       ],
     });
     const { restore } = captureStdout();
-    expect(await run([
-      "--input", originalPath,
-      "--heuristics-only",
-      "--output-dir", "private/reports",
-    ], deps)).toBe(0);
+    expect(
+      await run(
+        ["--input", originalPath, "--heuristics-only", "--output-dir", "private/reports"],
+        deps,
+      ),
+    ).toBe(0);
     restore();
     const ignore = await readFile(join(cwd, ".gitignore"), "utf8");
     expect(ignore).toContain(".claude/washes/");
     expect(ignore).toContain("private/reports/");
-    expect((await readdir(join(cwd, "private", "reports"))).some(
-      (entry) => entry.endsWith("-wash.ready"),
-    )).toBe(true);
+    expect(
+      (await readdir(join(cwd, "private", "reports"))).some((entry) =>
+        entry.endsWith("-wash.ready"),
+      ),
+    ).toBe(true);
     await cleanIn();
     await cleanCwd();
   });
@@ -241,11 +326,9 @@ describe("run pipeline end-to-end (happy path)", () => {
       ],
     });
     const { restore } = captureStdout();
-    expect(await run([
-      "--input", originalPath,
-      "--heuristics-only",
-      "--output-dir", dir,
-    ], deps)).toBe(2);
+    expect(
+      await run(["--input", originalPath, "--heuristics-only", "--output-dir", dir], deps),
+    ).toBe(2);
     restore();
     expect(await readdir(join(originalPath, ".."))).toEqual(["sess.jsonl"]);
     await expect(stat(join(cwd, ".gitignore"))).rejects.toMatchObject({ code: "ENOENT" });
@@ -263,11 +346,12 @@ describe("run pipeline end-to-end (happy path)", () => {
       ],
     });
     const { restore } = captureStdout();
-    expect(await run([
-      "--input", originalPath,
-      "--heuristics-only",
-      "--output-dir", "escaped-reports/washes",
-    ], deps)).toBe(2);
+    expect(
+      await run(
+        ["--input", originalPath, "--heuristics-only", "--output-dir", "escaped-reports/washes"],
+        deps,
+      ),
+    ).toBe(2);
     restore();
     expect(await readdir(join(originalPath, ".."))).toEqual(["sess.jsonl"]);
     await cleanIn();
@@ -288,9 +372,9 @@ describe("run pipeline end-to-end (happy path)", () => {
     expect(await run(["--input", originalPath, "--heuristics-only"], deps)).toBe(2);
     restore();
     expect(await readFile(collision, "utf8")).toBe("user-owned\n");
-    expect((await readdir(join(originalPath, ".."))).some(
-      (entry) => entry.startsWith(".wash-stage-"),
-    )).toBe(false);
+    expect(
+      (await readdir(join(originalPath, ".."))).some((entry) => entry.startsWith(".wash-stage-")),
+    ).toBe(false);
     await cleanIn();
     await cleanCwd();
   });
@@ -307,10 +391,7 @@ describe("run — --samples flag", () => {
     });
 
     const { restore } = captureStdout();
-    const code = await run(
-      ["--input", originalPath, "--heuristics-only", "--samples", "9"],
-      deps,
-    );
+    const code = await run(["--input", originalPath, "--heuristics-only", "--samples", "9"], deps);
     restore();
 
     expect(code).toBe(0);

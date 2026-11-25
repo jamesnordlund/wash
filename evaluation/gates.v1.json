@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "fixture_regression": {
+    "status": "enforced",
+    "max_false_positives": 0,
+    "max_false_negatives": 0,
+    "max_unacceptable_boundaries": 0,
+    "max_unsupported_fact_rate": 0
+  },
+  "beta_readiness": {
+    "status": "not-defined",
+    "thresholds": null,
+    "required_evidence": [
+      "A separately held-out, representative private corpus",
+      "Independent double-labeling with adjudicated disagreements",
+      "Real resume results for every claimed Claude Code version",
+      "Latency and cost measurements from the model-backed path"
+    ]
+  }
+}

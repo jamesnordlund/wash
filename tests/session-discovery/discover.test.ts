@@ -149,9 +149,12 @@ describe("discoverSource + snapshotCopy", () => {
     await recordClone("tampered");
     const washes = join(cwd, ".claude", "washes");
     const manifest = (await readdir(washes)).find((entry) => entry.endsWith("-wash.json"))!;
-    await writeFile(join(washes, manifest), JSON.stringify({
-      whitewashed_session: { session_id: "some-other-session" },
-    }));
+    await writeFile(
+      join(washes, manifest),
+      JSON.stringify({
+        whitewashed_session: { session_id: "some-other-session" },
+      }),
+    );
 
     const source = await discoverSource({ input: "auto", deps: deps() });
     expect(source.originalPath?.endsWith("tampered.jsonl")).toBe(true);
@@ -201,9 +204,7 @@ describe("discoverSource + snapshotCopy", () => {
     await stage("newer-b.jsonl", NORMAL, new Date("2026-07-07T20:01:00Z"));
 
     const source = await discoverSource({ input: "auto", deps: d });
-    expect(
-      source.originalPath?.endsWith("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl"),
-    ).toBe(true);
+    expect(source.originalPath?.endsWith("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl")).toBe(true);
     expect(warnings).toEqual([]);
   });
 
@@ -235,9 +236,7 @@ describe("discoverSource + snapshotCopy", () => {
     await stage("other.jsonl", NORMAL, new Date("2026-07-07T20:00:00Z"));
 
     const source = await discoverSource({ input: "auto", deps: d });
-    expect(
-      source.originalPath?.endsWith("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl"),
-    ).toBe(true);
+    expect(source.originalPath?.endsWith("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl")).toBe(true);
   });
 
   it("explicit --input path bypasses discovery but still snapshots", async () => {

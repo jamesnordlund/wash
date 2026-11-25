@@ -80,18 +80,13 @@ function confidenceToStrength(c: Confidence): number {
  * confidence label when absent, so `margin` is always computable.
  */
 function candidateStrength(c: BoundaryCandidate): number {
-  return typeof c.strength === "number"
-    ? c.strength
-    : confidenceToStrength(c.confidence);
+  return typeof c.strength === "number" ? c.strength : confidenceToStrength(c.confidence);
 }
 
 /** Distinct-signal corroboration for the chosen region; defaults to 1 when absent. */
 function candidateSupport(c: BoundaryCandidate | null): number {
   if (c === null) return 1;
-  if (
-    typeof c.distinctSignalClasses === "number" &&
-    c.distinctSignalClasses > 0
-  ) {
+  if (typeof c.distinctSignalClasses === "number" && c.distinctSignalClasses > 0) {
     return c.distinctSignalClasses;
   }
   return typeof c.support === "number" && c.support > 0 ? c.support : 1;
@@ -116,8 +111,7 @@ export function calibrateConfidence(input: CalibrationInput): CalibrationResult 
   const total = input.totalRecords;
   const effectiveEnd = input.washInvocationIndex ?? total;
   const removedRecords = effectiveEnd - (input.preserveThroughIndex + 1);
-  const removalFraction =
-    total > 0 ? Math.max(0, removedRecords) / total : 0;
+  const removalFraction = total > 0 ? Math.max(0, removedRecords) / total : 0;
   const impactFractions = input.removalImpact;
   const consequenceFraction = impactFractions
     ? Math.max(
@@ -130,19 +124,16 @@ export function calibrateConfidence(input: CalibrationInput): CalibrationResult 
 
   const chosen = input.chosen;
   const chosenStrength = chosen !== null ? candidateStrength(chosen) : 0;
-  const strengths = input.candidates
-    .map(candidateStrength)
-    .sort((a, b) => b - a);
-  const runnerUp = strengths.length > 1 ? strengths[1] : 0;
+  const strengths = input.candidates.map(candidateStrength).sort((a, b) => b - a);
+  const runnerUp = strengths[1] ?? 0;
   const margin = chosenStrength - runnerUp;
   const corroboration = candidateSupport(chosen);
 
-  const hintAgreement = input.hintRegionIndex !== null && (
-    input.hintDistance !== undefined && input.hintDistance !== null
+  const hintAgreement =
+    input.hintRegionIndex !== null &&
+    (input.hintDistance !== undefined && input.hintDistance !== null
       ? input.hintDistance <= HINT_AGREEMENT_RECORDS
-      : Math.abs(input.preserveThroughIndex - input.hintRegionIndex) <=
-        HINT_AGREEMENT_RECORDS
-  );
+      : Math.abs(input.preserveThroughIndex - input.hintRegionIndex) <= HINT_AGREEMENT_RECORDS);
 
   let forceReview = false;
   let removalForcesMedium = false;
@@ -165,18 +156,13 @@ export function calibrateConfidence(input: CalibrationInput): CalibrationResult 
     }
   } else if (consequenceFraction >= REMOVAL_FRACTION_HIGH_CAP) {
     removalForcesMedium = true;
-    reasons.push(
-      `removalImpact=${removalStr} ≥ ${REMOVAL_FRACTION_HIGH_CAP}: high withheld`,
-    );
+    reasons.push(`removalImpact=${removalStr} ≥ ${REMOVAL_FRACTION_HIGH_CAP}: high withheld`);
   }
 
   // Step 2a: agreement guard (additive; model self-consistency, A3). Inert when
   // `agreement` is absent (heuristic path) or >= threshold — the ladder is then
   // byte-for-byte the pre-existing behavior.
-  if (
-    input.agreement !== undefined &&
-    input.agreement < AGREEMENT_FORCE_REVIEW
-  ) {
+  if (input.agreement !== undefined && input.agreement < AGREEMENT_FORCE_REVIEW) {
     forceReview = true;
     removalForcesMedium = true;
     reasons.push(
@@ -191,9 +177,7 @@ export function calibrateConfidence(input: CalibrationInput): CalibrationResult 
     if (marginTooSmall || corroborationTooLow || removalForcesMedium) {
       label = "medium";
       if (corroborationTooLow) {
-        reasons.push(
-          `corroboration=${corroboration}: single signal type, high withheld`,
-        );
+        reasons.push(`corroboration=${corroboration}: single signal type, high withheld`);
       }
       if (marginTooSmall) {
         reasons.push(
@@ -215,9 +199,7 @@ export function calibrateConfidence(input: CalibrationInput): CalibrationResult 
     consequenceFraction < REMOVAL_FRACTION_HIGH_CAP
   ) {
     label = "high";
-    reasons.push(
-      `hint agreement near record ${input.hintRegionIndex}: raised to high`,
-    );
+    reasons.push(`hint agreement near record ${input.hintRegionIndex}: raised to high`);
   }
 
   // Step 5: no chosen candidate / no signal -> low always forces review.
@@ -233,9 +215,7 @@ export function calibrateConfidence(input: CalibrationInput): CalibrationResult 
     corroboration < CORROBORATION_HIGH &&
     !reasons.some((r) => r.startsWith("corroboration="))
   ) {
-    reasons.push(
-      `corroboration=${corroboration}: single signal type, high withheld`,
-    );
+    reasons.push(`corroboration=${corroboration}: single signal type, high withheld`);
   }
 
   return {

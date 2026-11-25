@@ -35,11 +35,10 @@ or reviewing the compacted summary before resuming.
 
 ## `/wash` cleans the conversation, not the repository
 
-`/wash` operates on the *conversation transcript* only. It never changes project
+`/wash` operates on the _conversation transcript_ only. It never changes project
 source files or git history. Its one repository-hygiene mutation is adding the
 private artifact directories to `.gitignore` before staging;
-`wash-session install` performs the same hygiene. If the abandoned path left
-changes on disk, the replacement tail includes a reconciliation clause naming
+the skill installer does not modify the target project's ignore file. If the abandoned path left changes on disk, the replacement tail includes a reconciliation clause naming
 the affected files and telling you to revert or reconcile them — but you must do
 that yourself before resuming.
 
@@ -69,7 +68,7 @@ diagnostics if every sample is invalid).
 ## The heuristic backend is a limited fallback
 
 The heuristic backend is a crude, deterministic fallback — it is **not** the
-primary path. Its signal *detection* is early-biased and sparse: it tends to
+primary path. Its signal _detection_ is early-biased and sparse: it tends to
 anchor contamination onset at the **first** correction or tool-error, which is
 usually normal iteration rather than the start of sustained contamination.
 Empirically (across ~37 real sessions) this makes it
@@ -103,8 +102,12 @@ higher-variance behavior).
 Confidence is diagnostic only at this stage. Every wash requires approval,
 including `high` results. The terminal review can select a surfaced legal
 boundary and keep, drop, or edit each evidence-linked active claim. An edited
-claim becomes reviewer-owned and loses transcript-evidence attribution. Free-form
-`--hint` and `--keep` constrain analysis but do not assert contamination or
+claim becomes reviewer-owned and loses transcript-evidence attribution. The
+review shows the exact selected record boundary and sanitized replacement text
+before asking for approval. End-of-input at any review prompt aborts publication.
+If the minimum replacement message exceeds the token cap, Wash aborts with a
+`minimum message exceeds token cap` diagnostic showing the estimate and cap.
+Free-form `--hint` and `--keep` constrain analysis but do not assert contamination or
 bypass the clean-session gates. Explicit `--keep`/`--avoid` values are also
 rendered as user-owned constraints and remain editable during review.
 
@@ -144,7 +147,7 @@ supported. Windows does not represent effective access with these POSIX mode
 bits; files and directories inherit Windows ACLs, so the project and Claude
 session directories must be restricted to the current account. This substantially
 narrows failure exposure, but it does not turn the private Claude Code schema
-into a supported public API. Use `wash-session doctor` and, for higher assurance,
+into a supported public API. Use `/wash doctor` and, for higher assurance,
 `--resume-smoke-test` after Claude Code upgrades.
 
 ## Calibration evidence is still growing
@@ -156,21 +159,10 @@ The checked-in fixtures are regression labels, not a held-out real-session
 accuracy claim. Beta readiness still requires a private held-out corpus and real
 resume results across every supported Claude Code version.
 
-## Known limitation: backup and manifest paths are resolved relative to the working directory
+## Project-root inference is validated but not infallible
 
-The clone **backup** and the **manifest** are written under
-`<cwd>/.claude/washes/` — relative to the current working directory, not the
-source project directory. (The working directory is now injected as a dependency,
-which makes tests hermetic, but it still defaults to `process.cwd()`, so this
-behavior is unchanged for normal invocations.) **Run the helper from the
-repository root** so the relative default output directory (`.claude/washes/`)
-lands correctly. If you invoke `wash-session` from a subdirectory, the backup and
-manifest may be written to an unexpected location. `--output-dir` may select
-another child directory of the working directory; Wash refuses outside paths
-because it cannot establish repository ignore hygiene for them. The selected
-directory and the backup directory are added to `.gitignore` before staging.
-Auto-discovery reads
-clone lineage only from integrity-bound `.ready` markers in the default
-`<cwd>/.claude/washes/` manifest directory; when
-using a custom output directory, select a prior clone explicitly with `--input`
-if needed.
+Backups, manifests, repository state, and ignore hygiene share one resolved project root. Wash uses this precedence: explicit `--project-root`, a transcript cwd whose encoded Claude session directory matches the selected source, the invocation's Git top-level, then the canonical invocation directory for non-Git or synthetic inputs. Subdirectory invocations therefore normally collapse to the repository root.
+
+For an explicitly selected transcript that was moved between machines or projects, its recorded cwd may be unavailable or may fail validation. In that case Wash falls back to the invocation project and logs the source of the decision. Pass `--project-root <dir>` whenever that fallback would own the wrong repository. A relative `--output-dir` is resolved under the selected project root; outside paths are refused because ignore hygiene cannot be established there.
+
+Auto-discovery reads clone lineage only from integrity-bound `.ready` markers in the default `<project-root>/.claude/washes/` manifest directory. When using a custom output directory, select a prior clone explicitly with `--input` if needed.

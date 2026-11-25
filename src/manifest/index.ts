@@ -10,10 +10,7 @@ import type { RepoState } from "../repo-state/index.js";
 import type { ReconciliationClause } from "../disk-reconciliation/index.js";
 import { washTimestamp } from "./timestamp.js";
 import { renderMarkdown } from "./markdown.js";
-import {
-  CLAUDE_SESSION_ADAPTER,
-  isTestedClaudeVersion,
-} from "../clone-writer/adapter.js";
+import { CLAUDE_SESSION_ADAPTER, isTestedClaudeVersion } from "../clone-writer/adapter.js";
 
 export { washTimestamp } from "./timestamp.js";
 
@@ -321,18 +318,22 @@ export async function stageManifest(
       flag: "wx",
       mode: 0o600,
     });
-    await writeFile(stagedReadyPath, JSON.stringify({
-      version: 1,
-      manifest: `${ts}-wash.json`,
-      manifest_sha256: createHash("sha256").update(jsonBody).digest("hex"),
-      markdown_sha256: createHash("sha256").update(markdownBody).digest("hex"),
-      clone_session_id: stamped.whitewashed_session.session_id,
-      clone_sha256: stamped.artifact_integrity.clone_sha256,
-    }) + "\n", {
-      encoding: "utf8",
-      flag: "wx",
-      mode: 0o600,
-    });
+    await writeFile(
+      stagedReadyPath,
+      JSON.stringify({
+        version: 1,
+        manifest: `${ts}-wash.json`,
+        manifest_sha256: createHash("sha256").update(jsonBody).digest("hex"),
+        markdown_sha256: createHash("sha256").update(markdownBody).digest("hex"),
+        clone_session_id: stamped.whitewashed_session.session_id,
+        clone_sha256: stamped.artifact_integrity.clone_sha256,
+      }) + "\n",
+      {
+        encoding: "utf8",
+        flag: "wx",
+        mode: 0o600,
+      },
+    );
   } catch (error) {
     await rm(stagingDir, { recursive: true, force: true });
     throw error;
@@ -354,9 +355,9 @@ export async function publishManifest(
   deps: { logger: Logger },
 ): Promise<{ jsonPath: string; mdPath: string; readyPath: string }> {
   if (
-    await pathExists(staged.jsonPath) ||
-    await pathExists(staged.mdPath) ||
-    await pathExists(staged.readyPath)
+    (await pathExists(staged.jsonPath)) ||
+    (await pathExists(staged.mdPath)) ||
+    (await pathExists(staged.readyPath))
   ) {
     throw new Error("manifest: refusing to replace an existing manifest");
   }

@@ -63,7 +63,7 @@ export interface ValidationContext {
   manifestPath: string;
   sourceSnapshotPath?: string;
   expectedSessionId?: string;
-  expectedLeafUuid?: string;
+  expectedLeafUuid: string;
 }
 
 async function readOptional(path: string | null): Promise<string | null> {
@@ -81,9 +81,7 @@ async function readOptional(path: string | null): Promise<string | null> {
  * source/original file degrade to `ok` with an explanatory detail when the source
  * is an export/stdin (no on-disk original to compare).
  */
-export async function validateClone(
-  ctx: ValidationContext,
-): Promise<ValidationReport> {
+export async function validateClone(ctx: ValidationContext): Promise<ValidationReport> {
   const cloneText = (await readOptional(ctx.clonePath)) ?? "";
   const sourceText = await readOptional(ctx.sourceSnapshotPath ?? ctx.originalPath);
   const manifestText = await readOptional(ctx.manifestPath);
@@ -95,9 +93,7 @@ export async function validateClone(
   if (ctx.expectedSessionId !== undefined) {
     checks.push(checkSessionIdentity(cloneText, ctx.expectedSessionId));
   }
-  if (ctx.expectedLeafUuid !== undefined) {
-    checks.push(checkEffectiveLeaf(cloneText, ctx.expectedLeafUuid));
-  }
+  checks.push(checkEffectiveLeaf(cloneText, ctx.expectedLeafUuid));
 
   if (sourceText !== null) {
     checks.push(checkPrefixPreserved(cloneText, sourceText, ctx.preserveThroughIndex));
@@ -109,18 +105,12 @@ export async function validateClone(
     checks.push({ id: "claim-provenance", ok: true, detail: "no source file (export/stdin)" });
   }
 
-  checks.push(checkReplacementPresent(cloneText, ctx.tail));
+  checks.push(checkReplacementPresent(cloneText, ctx.tail, ctx.expectedLeafUuid));
   checks.push(checkOrdering(cloneText));
   checks.push(checkToolPairConsistency(cloneText));
-  const snapshotBytes = ctx.sourceSnapshotPath
-    ? await readFile(ctx.sourceSnapshotPath)
-    : undefined;
+  const snapshotBytes = ctx.sourceSnapshotPath ? await readFile(ctx.sourceSnapshotPath) : undefined;
   checks.push(
-    await checkOriginalUnmodified(
-      ctx.originalPath,
-      ctx.originalHashBefore,
-      snapshotBytes,
-    ),
+    await checkOriginalUnmodified(ctx.originalPath, ctx.originalHashBefore, snapshotBytes),
   );
   checks.push(await checkManifestWritten(ctx.manifestPath));
   if (sourceText !== null && manifestText !== null) {
@@ -153,16 +143,35 @@ export type RunResumeSmokeProcess = (
 
 function safeSmokeEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const exact = new Set([
-    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMP", "TEMP",
-    "LANG", "LC_ALL", "TERM", "COLORTERM", "CI", "NO_COLOR",
-    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS",
-    "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "LANG",
+    "LC_ALL",
+    "TERM",
+    "COLORTERM",
+    "CI",
+    "NO_COLOR",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "SSL_CERT_FILE",
+    "NODE_EXTRA_CA_CERTS",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
     "CLAUDE_CODE_USE_FOUNDRY",
   ]);
   const prefixes = ["ANTHROPIC_", "AWS_", "GOOGLE_", "CLOUD_ML_", "VERTEX_", "AZURE_"];
   return Object.fromEntries(
-    Object.entries(source).filter(([key, value]) =>
-      value !== undefined && (exact.has(key) || prefixes.some((prefix) => key.startsWith(prefix))),
+    Object.entries(source).filter(
+      ([key, value]) =>
+        value !== undefined &&
+        (exact.has(key) || prefixes.some((prefix) => key.startsWith(prefix))),
     ),
   );
 }
@@ -201,12 +210,14 @@ function smokePayload(stdout: string): {
       const result = envelope.result;
       let payload: unknown = result;
       if (typeof result === "string") {
-        try { payload = JSON.parse(result); } catch { return null; }
+        try {
+          payload = JSON.parse(result);
+        } catch {
+          return null;
+        }
       }
       return {
-        outerSessionId: typeof envelope.session_id === "string"
-          ? envelope.session_id
-          : null,
+        outerSessionId: typeof envelope.session_id === "string" ? envelope.session_id : null,
         payload,
       };
     }
@@ -235,27 +246,34 @@ export async function resumeSmokeTest(
     additionalProperties: false,
   });
   const args = [
-    "--safe-mode", "--resume", sessionId, "-p",
-    "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
-    "--no-session-persistence", "--no-chrome", "--max-turns", "1",
-    "--output-format", "json",
-    "--json-schema", schema,
+    "--safe-mode",
+    "--resume",
+    sessionId,
+    "-p",
+    "--tools",
+    "",
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+    "--no-session-persistence",
+    "--no-chrome",
+    "--max-turns",
+    "1",
+    "--output-format",
+    "json",
+    "--json-schema",
+    schema,
   ];
   const prompt =
     "Loader canary only. Do not continue the task. Return loaded=true and copy, exactly and in full, the user message immediately before this canary into prior_user_message. Do not summarize or normalize it.";
-  const result = await (deps.runProcess ?? systemRunResumeSmokeProcess)(
-    args,
-    prompt,
-    deps.cwd,
-  );
+  const result = await (deps.runProcess ?? systemRunResumeSmokeProcess)(args, prompt, deps.cwd);
   if (result.code !== 0) return false;
   const decoded = smokePayload(result.stdout);
   if (decoded?.outerSessionId !== sessionId) return false;
   const payload = decoded.payload;
   return Boolean(
-    payload && typeof payload === "object" &&
+    payload &&
+    typeof payload === "object" &&
     (payload as { loaded?: unknown }).loaded === true &&
-    (payload as { prior_user_message?: unknown }).prior_user_message ===
-      expectedPriorUserMessage,
+    (payload as { prior_user_message?: unknown }).prior_user_message === expectedPriorUserMessage,
   );
 }

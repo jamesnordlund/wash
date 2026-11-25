@@ -1,7 +1,4 @@
-import type {
-  ParsedTranscript,
-  TranscriptRecord,
-} from "../../src/transcript-model/index.js";
+import type { ParsedTranscript, TranscriptRecord } from "../../src/transcript-model/index.js";
 
 type RecPatch = Partial<TranscriptRecord> & { type: TranscriptRecord["type"] };
 

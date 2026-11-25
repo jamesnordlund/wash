@@ -1,9 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { join } from "node:path";
-import {
-  encodeCwd,
-  resolveProjectSessionDir,
-} from "../../src/session-discovery/index.js";
+import { encodeCwd, resolveProjectSessionDir } from "../../src/session-discovery/index.js";
 
 describe("encodeCwd + resolveProjectSessionDir", () => {
   it("encodes the example /a/b.c -> -a-b-c", () => {

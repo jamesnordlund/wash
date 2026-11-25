@@ -8,17 +8,11 @@ import type {
   ClassifiedItem,
   Hints,
 } from "./types.js";
-import {
-  detectSignals,
-  recordText,
-  selectOnset,
-  type Signal,
-} from "./signals.js";
+import { detectSignals, recordText, selectOnset, type Signal } from "./signals.js";
 
 const TEST_PASS_RE = /\b(all tests? pass|tests? passed|passing|\bpass(ed)?\b)\b/i;
 const TEST_FAIL_RE = /\b(test(s)? fail|failing|failed|error)\b/i;
-const CONFIRM_RE =
-  /\b(confirmed|that fixed it|works now|looks good|thanks|correct)\b/i;
+const CONFIRM_RE = /\b(confirmed|that fixed it|works now|looks good|thanks|correct)\b/i;
 const REVERT_RE = /\b(revert(ed)?|undo|rolled back|discard(ed)?)\b/i;
 
 function tokenize(text: string): Set<string> {
@@ -80,7 +74,11 @@ function classify(t: ParsedTranscript): {
         toolObservations.push({ text: out, recordIndex: rec.index, evidence: "tool_result" });
         if (TEST_PASS_RE.test(out) && !TEST_FAIL_RE.test(out)) {
           testResults.push({ command: "test", result: "pass", recordIndex: rec.index });
-          verifiedFacts.push({ text: out, recordIndex: rec.index, evidence: "tool output (test pass)" });
+          verifiedFacts.push({
+            text: out,
+            recordIndex: rec.index,
+            evidence: "tool output (test pass)",
+          });
           evidence.push("tests passed");
           evidenceRecords.add(rec.index);
           resolved = true;
@@ -124,7 +122,7 @@ function extractRelevantFiles(t: ParsedTranscript): string[] {
     const text = recordText(rec);
     let m: RegExpExecArray | null;
     while ((m = re.exec(text)) !== null) {
-      files.add(m[1]);
+      files.add(m[1]!);
     }
   }
   return [...files];
@@ -209,10 +207,12 @@ export class HeuristicBackend implements AnalyzerBackend {
     // signal weight in that suffix; `support` is its distinct-kind count.
     const buildCandidate = (index: number): BoundaryCandidate => {
       const region = signals.filter((s) => s.recordIndex >= index);
+      const first = region[0];
+      if (!first) throw new Error(`no signal exists at or after onset ${index}`);
       return {
         idealIndex: index,
         confidence: region.some((r) => r.weight === "high") ? "high" : "medium",
-        summary: region[0].detail,
+        summary: first.detail,
         evidence: region.map((r) => `${r.kind} at record ${r.recordIndex}`),
         strength: Math.max(...region.map((r) => weightStrength(r.weight))),
         support: new Set(region.map((r) => r.kind)).size,
@@ -226,8 +226,7 @@ export class HeuristicBackend implements AnalyzerBackend {
     // the cut back to the first signal — the exact behavior this avoids.
     // The detector still computes conservative/aggressive alternatives (earlier
     // and later LEGAL cut points) independently, so --review keeps its choices.
-    let candidates: BoundaryCandidate[] =
-      chosen !== null ? [buildCandidate(chosen)] : [];
+    let candidates: BoundaryCandidate[] = chosen !== null ? [buildCandidate(chosen)] : [];
 
     candidates = applyHintBias(candidates, t, input.hints);
 
@@ -236,7 +235,11 @@ export class HeuristicBackend implements AnalyzerBackend {
     );
     const revertedEdits: ClassifiedItem[] = t.records
       .filter((r) => r.type === "user" && REVERT_RE.test(recordText(r)))
-      .map((r) => ({ text: recordText(r).trim(), recordIndex: r.index, evidence: "revert statement" }));
+      .map((r) => ({
+        text: recordText(r).trim(),
+        recordIndex: r.index,
+        evidence: "revert statement",
+      }));
 
     const negativeConstraints = failedHypotheses.map((f) => f.text);
     const openQuestions = resolutionEvidence.resolved
@@ -252,9 +255,7 @@ export class HeuristicBackend implements AnalyzerBackend {
       const existing = seen.get(c.idealIndex);
       if (!existing || c.confidence === "high") seen.set(c.idealIndex, c);
     }
-    let boundaryCandidates = [...seen.values()].sort(
-      (a, b) => a.idealIndex - b.idealIndex,
-    );
+    let boundaryCandidates = [...seen.values()].sort((a, b) => a.idealIndex - b.idealIndex);
     if (boundaryCandidates.length > 0 && confidence !== "high") {
       boundaryCandidates = boundaryCandidates.map((c) => ({
         ...c,

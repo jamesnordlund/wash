@@ -4,20 +4,14 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { run } from "../../src/cli/index.js";
 import { stageInput, tempCwd, baseDeps, proposal } from "./helpers.js";
-import type {
-  AnalyzerBackend,
-  AnalyzerInput,
-  AnalyzerProposal,
-} from "../../src/analyzer/index.js";
+import type { AnalyzerBackend, AnalyzerInput, AnalyzerProposal } from "../../src/analyzer/index.js";
 
 function captureStdout() {
   const lines: string[] = [];
-  const spy = vi
-    .spyOn(process.stdout, "write")
-    .mockImplementation((chunk: string | Uint8Array) => {
-      lines.push(chunk.toString());
-      return true;
-    });
+  const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
+    lines.push(chunk.toString());
+    return true;
+  });
   return { lines, restore: () => spy.mockRestore() };
 }
 
@@ -43,8 +37,11 @@ async function noArtifacts(cwd: string, dir: string): Promise<void> {
 
 describe("clean-session PRE-gate", () => {
   it("no heuristic signal => no-op, model ensemble NOT invoked, nothing written, exit 0", async () => {
-    const { dir, originalPath, cleanup: cleanIn } =
-      await stageInput("resolved-with-evidence.jsonl");
+    const {
+      dir,
+      originalPath,
+      cleanup: cleanIn,
+    } = await stageInput("resolved-with-evidence.jsonl");
     const { cwd, cleanup: cleanCwd } = await tempCwd();
 
     const backend = spyBackend({
@@ -64,9 +61,7 @@ describe("clean-session PRE-gate", () => {
     expect(backend.calls).toBe(0);
     // Nothing on stdout; the reason is on stderr (the recording logger).
     expect(stdout.join("")).toBe("");
-    expect(deps.lines.some((l) => /no contamination signal detected/.test(l))).toBe(
-      true,
-    );
+    expect(deps.lines.some((l) => /no contamination signal detected/.test(l))).toBe(true);
     await noArtifacts(cwd, dir);
 
     await cleanIn();
@@ -74,8 +69,7 @@ describe("clean-session PRE-gate", () => {
   });
 
   it("a signal-bearing fixture proceeds to full analysis (gate does not fire)", async () => {
-    const { originalPath, cleanup: cleanIn } =
-      await stageInput("user-correction.jsonl");
+    const { originalPath, cleanup: cleanIn } = await stageInput("user-correction.jsonl");
     const { cwd, cleanup: cleanCwd } = await tempCwd();
 
     const backend = spyBackend({
@@ -93,17 +87,14 @@ describe("clean-session PRE-gate", () => {
     expect(code).toBe(0);
     // The heuristic signal survived the floor, so the ensemble backend ran.
     expect(backend.calls).toBe(1);
-    expect(
-      deps.lines.some((l) => /no contamination signal detected/.test(l)),
-    ).toBe(false);
+    expect(deps.lines.some((l) => /no contamination signal detected/.test(l))).toBe(false);
 
     await cleanIn();
     await cleanCwd();
   });
 
   it("repeated runs on a clean fixture yield an identical no-op verdict (determinism)", async () => {
-    const { originalPath, cleanup: cleanIn } =
-      await stageInput("resolved-with-evidence.jsonl");
+    const { originalPath, cleanup: cleanIn } = await stageInput("resolved-with-evidence.jsonl");
     const { cwd, cleanup: cleanCwd } = await tempCwd();
 
     const run1Deps = baseDeps(cwd);
@@ -127,8 +118,7 @@ describe("clean-session PRE-gate", () => {
 
 describe("clean-session POST-gate", () => {
   it("conversational impact < 5% => no-op, no tail/clone/manifest, exit 0", async () => {
-    const { dir, originalPath, cleanup: cleanIn } =
-      await stageInput("clean-trivial-removal.jsonl");
+    const { dir, originalPath, cleanup: cleanIn } = await stageInput("clean-trivial-removal.jsonl");
     const { cwd, cleanup: cleanCwd } = await tempCwd();
 
     // 52 records / 26 logical user turns; onset at 51 removes one turn (<5%).
@@ -144,9 +134,7 @@ describe("clean-session POST-gate", () => {
 
     expect(code).toBe(0);
     expect(stdout.join("")).toBe("");
-    expect(
-      deps.lines.some((l) => /doesn't appear contaminated/.test(l)),
-    ).toBe(true);
+    expect(deps.lines.some((l) => /doesn't appear contaminated/.test(l))).toBe(true);
     expect(deps.lines.some((l) => /conversational impact/.test(l))).toBe(true);
     await noArtifacts(cwd, dir);
 
@@ -155,8 +143,7 @@ describe("clean-session POST-gate", () => {
   });
 
   it("removalFraction >= 5% proceeds to a normal wash (clone written)", async () => {
-    const { originalPath, cleanup: cleanIn } =
-      await stageInput("clean-trivial-removal.jsonl");
+    const { originalPath, cleanup: cleanIn } = await stageInput("clean-trivial-removal.jsonl");
     const { cwd, cleanup: cleanCwd } = await tempCwd();
 
     // Consensus onset at 10 removes most logical turns — a substantive cut.
@@ -180,8 +167,7 @@ describe("clean-session POST-gate", () => {
   });
 
   it("appends the minority-dissent note when samples disagreed on an earlier onset", async () => {
-    const { originalPath, cleanup: cleanIn } =
-      await stageInput("clean-trivial-removal.jsonl");
+    const { originalPath, cleanup: cleanIn } = await stageInput("clean-trivial-removal.jsonl");
     const { cwd, cleanup: cleanCwd } = await tempCwd();
 
     // agreement present => the consensus candidate is [0]; later candidates become
@@ -201,9 +187,7 @@ describe("clean-session POST-gate", () => {
     restore();
 
     expect(code).toBe(0);
-    expect(
-      deps.lines.some((l) => /doesn't appear contaminated/.test(l)),
-    ).toBe(true);
+    expect(deps.lines.some((l) => /doesn't appear contaminated/.test(l))).toBe(true);
     expect(deps.lines.some((l) => /1 sample\(s\) disagreed/.test(l))).toBe(true);
 
     await cleanIn();
@@ -213,8 +197,7 @@ describe("clean-session POST-gate", () => {
 
 describe("clean-session overrides bypass BOTH gates", () => {
   it("--force washes a no-signal (PRE-gate) fixture", async () => {
-    const { originalPath, cleanup: cleanIn } =
-      await stageInput("resolved-with-evidence.jsonl");
+    const { originalPath, cleanup: cleanIn } = await stageInput("resolved-with-evidence.jsonl");
     const { cwd, cleanup: cleanCwd } = await tempCwd();
     const deps = baseDeps(cwd, {
       boundaryCandidates: [
@@ -234,8 +217,7 @@ describe("clean-session overrides bypass BOTH gates", () => {
   });
 
   it("--turn N washes a trivial-removal (POST-gate) fixture", async () => {
-    const { originalPath, cleanup: cleanIn } =
-      await stageInput("clean-trivial-removal.jsonl");
+    const { originalPath, cleanup: cleanIn } = await stageInput("clean-trivial-removal.jsonl");
     const { cwd, cleanup: cleanCwd } = await tempCwd();
     // --turn is an explicit boundary; the POST-gate is skipped. The MockBackend
     // onset is trivial (near the end), yet --turn names an earlier cut so the wash
@@ -247,10 +229,7 @@ describe("clean-session overrides bypass BOTH gates", () => {
     });
 
     const { lines: stdout, restore } = captureStdout();
-    const code = await run(
-      ["--input", originalPath, "--heuristics-only", "--turn", "3"],
-      deps,
-    );
+    const code = await run(["--input", originalPath, "--heuristics-only", "--turn", "3"], deps);
     restore();
 
     expect(code).toBe(0);
@@ -261,8 +240,7 @@ describe("clean-session overrides bypass BOTH gates", () => {
   });
 
   it("a free-form hint does not assert contamination or bypass the PRE-gate", async () => {
-    const { originalPath, cleanup: cleanIn } =
-      await stageInput("resolved-with-evidence.jsonl");
+    const { originalPath, cleanup: cleanIn } = await stageInput("resolved-with-evidence.jsonl");
     const { cwd, cleanup: cleanCwd } = await tempCwd();
     const deps = baseDeps(cwd, {
       boundaryCandidates: [
@@ -290,11 +268,10 @@ describe("clean-session overrides bypass BOTH gates", () => {
     const { cwd, cleanup: cleanCwd } = await tempCwd();
     const deps = baseDeps(cwd);
     const { lines: stdout, restore } = captureStdout();
-    const code = await run([
-      "--input", originalPath,
-      "--heuristics-only",
-      "--hint", "race condition flaky",
-    ], deps);
+    const code = await run(
+      ["--input", originalPath, "--heuristics-only", "--hint", "race condition flaky"],
+      deps,
+    );
     restore();
     expect(code).toBe(0);
     expect(stdout.join("")).toBe("");
@@ -306,23 +283,21 @@ describe("clean-session overrides bypass BOTH gates", () => {
 
 describe("clean-session under --dry-run prints the same determination", () => {
   it("PRE-gate under --dry-run: prints nothing-to-wash, writes nothing, exit 0", async () => {
-    const { dir, originalPath, cleanup: cleanIn } =
-      await stageInput("resolved-with-evidence.jsonl");
+    const {
+      dir,
+      originalPath,
+      cleanup: cleanIn,
+    } = await stageInput("resolved-with-evidence.jsonl");
     const { cwd, cleanup: cleanCwd } = await tempCwd();
     const deps = baseDeps(cwd);
 
     const { lines: stdout, restore } = captureStdout();
-    const code = await run(
-      ["--input", originalPath, "--heuristics-only", "--dry-run"],
-      deps,
-    );
+    const code = await run(["--input", originalPath, "--heuristics-only", "--dry-run"], deps);
     restore();
 
     expect(code).toBe(0);
     expect(stdout.join("")).toBe("");
-    expect(
-      deps.lines.some((l) => /no contamination signal detected/.test(l)),
-    ).toBe(true);
+    expect(deps.lines.some((l) => /no contamination signal detected/.test(l))).toBe(true);
     await noArtifacts(cwd, dir);
 
     await cleanIn();
@@ -330,8 +305,7 @@ describe("clean-session under --dry-run prints the same determination", () => {
   });
 
   it("POST-gate under --dry-run: prints the trivial-removal determination, writes nothing", async () => {
-    const { dir, originalPath, cleanup: cleanIn } =
-      await stageInput("clean-trivial-removal.jsonl");
+    const { dir, originalPath, cleanup: cleanIn } = await stageInput("clean-trivial-removal.jsonl");
     const { cwd, cleanup: cleanCwd } = await tempCwd();
     const deps = baseDeps(cwd, {
       boundaryCandidates: [
@@ -340,16 +314,11 @@ describe("clean-session under --dry-run prints the same determination", () => {
     });
 
     const { restore } = captureStdout();
-    const code = await run(
-      ["--input", originalPath, "--heuristics-only", "--dry-run"],
-      deps,
-    );
+    const code = await run(["--input", originalPath, "--heuristics-only", "--dry-run"], deps);
     restore();
 
     expect(code).toBe(0);
-    expect(
-      deps.lines.some((l) => /doesn't appear contaminated/.test(l)),
-    ).toBe(true);
+    expect(deps.lines.some((l) => /doesn't appear contaminated/.test(l))).toBe(true);
     await noArtifacts(cwd, dir);
 
     await cleanIn();

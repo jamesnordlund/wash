@@ -3,25 +3,11 @@ import { WashAbort } from "../core/index.js";
 import type { ParsedTranscript } from "../transcript-model/index.js";
 import { turnToRecordBoundary } from "../transcript-model/index.js";
 import type { AnalyzerProposal, BoundaryCandidate } from "../analyzer/index.js";
-import type {
-  AlternativeBoundary,
-  BoundaryDecision,
-  DetectDeps,
-} from "./types.js";
-import {
-  earlierLegal,
-  laterLegal,
-  legalCutPoints,
-  snapPreserve,
-} from "./candidates.js";
+import type { AlternativeBoundary, BoundaryDecision, DetectDeps } from "./types.js";
+import { earlierLegal, laterLegal, legalCutPoints, snapPreserve } from "./candidates.js";
 import { calibrateConfidence } from "./calibration.js";
 
-export type {
-  Endpoint,
-  AlternativeBoundary,
-  BoundaryDecision,
-  DetectDeps,
-} from "./types.js";
+export type { Endpoint, AlternativeBoundary, BoundaryDecision, DetectDeps } from "./types.js";
 export {
   calibrateConfidence,
   REMOVAL_FRACTION_FORCE_REVIEW,
@@ -38,7 +24,7 @@ export type { CalibrationInput, CalibrationResult } from "./calibration.js";
 function summaryAt(t: ParsedTranscript, index: number): string {
   if (index < 0 || index >= t.records.length) return "start of transcript";
   const rec = t.records[index];
-  return `record ${index} (${rec.type})`;
+  return rec ? `record ${index} (${rec.type})` : "start of transcript";
 }
 
 export function calculateBoundaryImpact(
@@ -48,12 +34,8 @@ export function calculateBoundaryImpact(
   const effectiveEnd = transcript.washInvocationIndex ?? transcript.records.length;
   const effectiveRecords = transcript.records.slice(0, effectiveEnd);
   const removedRecords = transcript.records.slice(removeFrom, effectiveEnd);
-  const effectiveTurns = transcript.logicalTurns.filter(
-    (turn) => turn.startIndex < effectiveEnd,
-  );
-  const removedLogicalTurns = effectiveTurns.filter(
-    (turn) => turn.endIndex >= removeFrom,
-  ).length;
+  const effectiveTurns = transcript.logicalTurns.filter((turn) => turn.startIndex < effectiveEnd);
+  const removedLogicalTurns = effectiveTurns.filter((turn) => turn.endIndex >= removeFrom).length;
   const isExternalUser = (record: ParsedTranscript["records"][number]): boolean =>
     record.type === "user" && record.isMessage && record.toolResultIds.length === 0;
   const totalUserTurns = effectiveRecords.filter(isExternalUser).length;
@@ -107,9 +89,10 @@ export function selectReviewedBoundary(
     ],
     preserve_through: { message_index: preserve, summary: summaryAt(transcript, preserve) },
     remove_from: { message_index: removeFrom, summary: summaryAt(transcript, removeFrom) },
-    removal_fraction: transcript.records.length > 0
-      ? Math.max(0, effectiveEnd - removeFrom) / transcript.records.length
-      : 0,
+    removal_fraction:
+      transcript.records.length > 0
+        ? Math.max(0, effectiveEnd - removeFrom) / transcript.records.length
+        : 0,
     consequence_fraction: consequence,
     impact,
   };
@@ -120,10 +103,7 @@ export function selectReviewedBoundary(
  * earliest boundary candidate; when there is no signal, the onset is the last
  * record so the fallback preserves the most and cuts only the trailing exchange.
  */
-function contaminationOnset(
-  proposal: AnalyzerProposal,
-  t: ParsedTranscript,
-): number {
+function contaminationOnset(proposal: AnalyzerProposal, t: ParsedTranscript): number {
   if (proposal.boundaryCandidates.length === 0) {
     return t.records.length; // fallback: preserve most
   }
@@ -132,7 +112,7 @@ function contaminationOnset(
   // NOT selection candidates. The heuristic/mock path (agreement undefined) keeps
   // the earliest-onset rule byte-for-byte.
   if (proposal.agreement !== undefined) {
-    return proposal.boundaryCandidates[0].idealIndex;
+    return proposal.boundaryCandidates[0]!.idealIndex;
   }
   return Math.min(...proposal.boundaryCandidates.map((c) => c.idealIndex));
 }
@@ -145,11 +125,7 @@ export function detectBoundary(
 ): BoundaryDecision {
   const points = legalCutPoints(transcript);
   const analyzedOnset = contaminationOnset(proposal, transcript);
-  const hintResolution = resolveHintConstraints(
-    transcript,
-    options.hints,
-    analyzedOnset,
-  );
+  const hintResolution = resolveHintConstraints(transcript, options.hints, analyzedOnset);
   const onset = options.turn === null ? hintResolution.onset : analyzedOnset;
 
   // --turn N is an explicit override; resolve then snap.
@@ -200,12 +176,13 @@ export function detectBoundary(
     washInvocationIndex: transcript.washInvocationIndex,
     hints: options.hints,
     hintRegionIndex: matchedHint,
-    hintDistance: matchedHint === null
-      ? null
-      : Math.abs(
-          logicalTurnPosition(transcript, defaultIndex) -
-          logicalTurnPosition(transcript, matchedHint),
-        ),
+    hintDistance:
+      matchedHint === null
+        ? null
+        : Math.abs(
+            logicalTurnPosition(transcript, defaultIndex) -
+              logicalTurnPosition(transcript, matchedHint),
+          ),
     aggressiveExplicit: options.strategy === "aggressive",
     agreement: proposal.agreement,
     removalImpact: {
@@ -215,10 +192,7 @@ export function detectBoundary(
     },
   });
   const confidence = calibration.confidence;
-  const confidenceReasons = [
-    ...calibration.reasons,
-    ...hintResolution.reasons,
-  ];
+  const confidenceReasons = [...calibration.reasons, ...hintResolution.reasons];
 
   const snapAdjustment =
     snapped.from !== snapped.index && snapped.from >= 0
@@ -276,9 +250,7 @@ export function detectBoundary(
   // the removed suffix (ci >= removeFrom) or is retained in the preserved prefix
   // (removeFrom > ci > onset) — a post-onset compaction in the prefix is the
   // poisonous case that silently keeps summarized contamination.
-  const compactionIndex = transcript.compactionIndices.find(
-    (ci) => ci >= removeFrom || ci > onset,
-  );
+  const compactionIndex = transcript.compactionIndices.find((ci) => ci >= removeFrom || ci > onset);
   const compactionFlag =
     compactionIndex !== undefined
       ? {
@@ -342,36 +314,37 @@ function transcriptText(record: ParsedTranscript["records"][number]): string {
   const parsed = record.parsed;
   if (parsed === null || typeof parsed !== "object") return "";
   const message = (parsed as { message?: unknown }).message;
-  const value = message && typeof message === "object"
-    ? (message as { content?: unknown }).content
-    : (parsed as { content?: unknown }).content;
+  const value =
+    message && typeof message === "object"
+      ? (message as { content?: unknown }).content
+      : (parsed as { content?: unknown }).content;
   if (typeof value === "string") return value;
   if (!Array.isArray(value)) return "";
-  return value.map((block) => {
-    if (block === null || typeof block !== "object") return "";
-    const b = block as { text?: unknown; content?: unknown };
-    if (typeof b.text === "string") return b.text;
-    return typeof b.content === "string" ? b.content : "";
-  }).join("\n");
+  return value
+    .map((block) => {
+      if (block === null || typeof block !== "object") return "";
+      const b = block as { text?: unknown; content?: unknown };
+      if (typeof b.text === "string") return b.text;
+      return typeof b.content === "string" ? b.content : "";
+    })
+    .join("\n");
 }
 
-function logicalTurnPosition(
-  transcript: ParsedTranscript,
-  recordIndex: number,
-): number {
+function logicalTurnPosition(transcript: ParsedTranscript, recordIndex: number): number {
   const containing = transcript.logicalTurns.find(
     (turn) => recordIndex >= turn.startIndex && recordIndex <= turn.endIndex,
   );
   if (containing) return containing.turnNumber;
-  const prior = [...transcript.logicalTurns]
-    .reverse()
-    .find((turn) => turn.endIndex < recordIndex);
+  const prior = [...transcript.logicalTurns].reverse().find((turn) => turn.endIndex < recordIndex);
   return prior?.turnNumber ?? 0;
 }
 
 function hintTokens(text: string): Set<string> {
   return new Set(
-    text.toLowerCase().split(/[^a-z0-9]+/).filter((token) => token.length > 2),
+    text
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((token) => token.length > 2),
   );
 }
 
@@ -427,7 +400,8 @@ function resolveHintConstraints(
   apply("--since", hints.since, false, constrainedLowerBound);
   apply("--before", hints.before, false, (current, matched) => Math.min(current, matched));
   apply("--after", hints.after, true, (current, matched) =>
-    constrainedLowerBound(current, matched + 1));
+    constrainedLowerBound(current, matched + 1),
+  );
   apply("--keep", hints.keep, true, (current, matched) => Math.max(current, matched + 1));
   apply("--avoid", hints.avoid, false, (current, matched) => Math.min(current, matched));
 
@@ -450,15 +424,12 @@ function hasHint(options: WashOptions): boolean {
  * The candidate backing the selected boundary: the one at the contamination
  * onset (earliest ideal index). Null when there are no candidates (fallback).
  */
-function chosenCandidate(
-  proposal: AnalyzerProposal,
-  onset: number,
-): BoundaryCandidate | null {
+function chosenCandidate(proposal: AnalyzerProposal, onset: number): BoundaryCandidate | null {
   const candidates = proposal.boundaryCandidates;
   if (candidates.length === 0) return null;
   // Model self-consistency: the consensus candidate is boundaryCandidates[0].
-  if (proposal.agreement !== undefined) return candidates[0];
-  return candidates.find((c) => c.idealIndex === onset) ?? candidates[0];
+  if (proposal.agreement !== undefined) return candidates[0]!;
+  return candidates.find((c) => c.idealIndex === onset) ?? candidates[0]!;
 }
 
 /**

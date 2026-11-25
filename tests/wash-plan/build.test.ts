@@ -13,10 +13,12 @@ describe("WashPlan", () => {
       replacement: context.tail,
       sampling: null,
     });
-    expect(plan.source).toEqual(expect.objectContaining({
-      adapter: "claude-jsonl",
-      adapterCompatibilityPolicy: "structural-fingerprint",
-    }));
+    expect(plan.source).toEqual(
+      expect.objectContaining({
+        adapter: "claude-jsonl",
+        adapterCompatibilityPolicy: "structural-fingerprint",
+      }),
+    );
     expect(plan.confidence.decision).toBe("review-required");
     expect(plan.boundary).toBe(context.decision);
     expect(plan.replacement).toBe(context.tail);

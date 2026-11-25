@@ -16,10 +16,12 @@ describe("buildManifest — v0.3 shape", () => {
       confidence: "medium",
       record_index: 2,
     });
-    expect(m.evidence_backed_claims[0]).toEqual(expect.objectContaining({
-      id: "failed-path-example",
-      origin: "transcript",
-    }));
+    expect(m.evidence_backed_claims[0]).toEqual(
+      expect.objectContaining({
+        id: "failed-path-example",
+        origin: "transcript",
+      }),
+    );
     expect(m.failed_paths_to_avoid[0].path).toBe("state-machine rewrite");
     expect(m.failed_paths_to_avoid[0].repo_cleanup_needed).toBe("yes");
     expect(m.commands_and_tests[0]).toEqual({
@@ -72,18 +74,36 @@ describe("buildManifest — v0.3 shape", () => {
       manifestContext({
         proposal: {
           verifiedFacts: [
-            { text: "tool output: export TOKEN=sk-ABCDEF0123456789abcdefGHIJ", recordIndex: 2, evidence: `digest ${hex}` },
+            {
+              text: "tool output: export TOKEN=sk-ABCDEF0123456789abcdefGHIJ",
+              recordIndex: 2,
+              evidence: `digest ${hex}`,
+            },
           ],
           userInstructions: [],
           agentSpeculation: [],
           failedHypotheses: [
-            { text: "auth via Bearer zzzTOKENvalue1234567", recordIndex: 6, evidence: "left creds in the log" },
+            {
+              text: "auth via Bearer zzzTOKENvalue1234567",
+              recordIndex: 6,
+              evidence: "left creds in the log",
+            },
           ],
           refutedHypotheses: [
-            { text: "assumed the key was password=hunter2secret", recordIndex: 7, evidence: "corrected: keep it out of source" },
+            {
+              text: "assumed the key was password=hunter2secret",
+              recordIndex: 7,
+              evidence: "corrected: keep it out of source",
+            },
           ],
           toolObservations: [],
-          testResults: [{ command: "curl -H 'Authorization: Bearer zzzTOKENvalue1234567'", result: "fail", recordIndex: 8 }],
+          testResults: [
+            {
+              command: "curl -H 'Authorization: Bearer zzzTOKENvalue1234567'",
+              result: "fail",
+              recordIndex: 8,
+            },
+          ],
           codeEdits: [],
           revertedEdits: [],
           openQuestions: ["should we rotate sk-ABCDEF0123456789abcdefGHIJ?"],
