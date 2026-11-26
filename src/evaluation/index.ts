@@ -10,8 +10,8 @@ export interface EvaluationPrediction {
   predictedOnsetTurn: number | null;
   unsupportedClaims: number;
   totalClaims: number;
-  humanChangedBoundary: boolean;
-  humanChangedTail: boolean;
+  humanChangedBoundary: boolean | null;
+  humanChangedTail: boolean | null;
   resumeSucceeded: boolean | null;
   latencyMs?: number;
   costUsd?: number;
@@ -27,9 +27,9 @@ export interface EvaluationMetrics {
   meanEarlyErrorTurns: number;
   meanLateErrorTurns: number;
   asymmetricBoundaryLoss: number;
-  unsupportedFactRate: number;
-  boundaryChangeRate: number;
-  tailChangeRate: number;
+  unsupportedFactRate: number | null;
+  boundaryChangeRate: number | null;
+  tailChangeRate: number | null;
   realResumeSuccessRate: number | null;
   meanLatencyMs: number | null;
   meanCostUsd: number | null;
@@ -53,8 +53,8 @@ export function evaluatePredictions(
   let acceptableBoundaries = 0;
   let unsupportedClaims = 0;
   let totalClaims = 0;
-  let boundaryChanges = 0;
-  let tailChanges = 0;
+  const boundaryReviews: boolean[] = [];
+  const tailReviews: boolean[] = [];
   const resumes: boolean[] = [];
   const latencies: number[] = [];
   const costs: number[] = [];
@@ -74,8 +74,9 @@ export function evaluatePredictions(
     }
     unsupportedClaims += prediction.unsupportedClaims;
     totalClaims += prediction.totalClaims;
-    if (prediction.humanChangedBoundary) boundaryChanges++;
-    if (prediction.humanChangedTail) tailChanges++;
+    if (prediction.humanChangedBoundary !== null)
+      boundaryReviews.push(prediction.humanChangedBoundary);
+    if (prediction.humanChangedTail !== null) tailReviews.push(prediction.humanChangedTail);
     if (prediction.resumeSucceeded !== null) resumes.push(prediction.resumeSucceeded);
     if (prediction.latencyMs !== undefined) latencies.push(prediction.latencyMs);
     if (prediction.costUsd !== undefined) costs.push(prediction.costUsd);
@@ -93,9 +94,13 @@ export function evaluatePredictions(
     meanEarlyErrorTurns,
     meanLateErrorTurns,
     asymmetricBoundaryLoss: weights.early * meanEarlyErrorTurns + weights.late * meanLateErrorTurns,
-    unsupportedFactRate: totalClaims > 0 ? unsupportedClaims / totalClaims : 0,
-    boundaryChangeRate: labels.length > 0 ? boundaryChanges / labels.length : 0,
-    tailChangeRate: labels.length > 0 ? tailChanges / labels.length : 0,
+    unsupportedFactRate: totalClaims > 0 ? unsupportedClaims / totalClaims : null,
+    boundaryChangeRate: boundaryReviews.length
+      ? boundaryReviews.filter(Boolean).length / boundaryReviews.length
+      : null,
+    tailChangeRate: tailReviews.length
+      ? tailReviews.filter(Boolean).length / tailReviews.length
+      : null,
     realResumeSuccessRate:
       resumes.length > 0 ? resumes.filter(Boolean).length / resumes.length : null,
     meanLatencyMs: latencies.length > 0 ? mean(latencies) : null,

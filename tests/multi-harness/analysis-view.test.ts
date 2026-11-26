@@ -6,6 +6,8 @@ import {
   type AnalysisView,
 } from "../../src/analyzer/index.js";
 import { detectSignals } from "../../src/analyzer/signals.js";
+import { computeSuggestion } from "../../src/analyzer/suggestion.js";
+import { scoreSuggestedCut } from "../../src/evaluation/suggestions.js";
 import { scoreBoundary, selectReviewedBoundary } from "../../src/boundary-detector/index.js";
 import { applyTailReview, generateTail } from "../../src/replacement-tail/index.js";
 import { silentLogger } from "../fixtures/load.js";
@@ -81,6 +83,49 @@ describe("shared policy on a native analysis view", () => {
         view,
       ),
     ).toThrow(/not a legal cut/);
+  });
+
+  it("scores the first record omitted by the selected cut, not the provider onset turn", async () => {
+    const source = {
+      ...view,
+      logicalTurns: [
+        { turnNumber: 1, startIndex: 0, endIndex: 1 },
+        { turnNumber: 2, startIndex: 2, endIndex: 5 },
+        { turnNumber: 3, startIndex: 6, endIndex: 7 },
+      ],
+      legalCuts: [
+        { index: 1, id: "retained-entry" },
+        { index: 8, id: "invocation" },
+      ],
+    };
+    const result = await computeSuggestion(
+      source,
+      {
+        kind: "pi-model",
+        provider: "synthetic",
+        consent: async () => true,
+        complete: async () => ({
+          role: "assistant",
+          stopReason: "stop",
+          content: '{"outcome":"proposal","onset":6}',
+        }),
+      },
+      { validateCut() {} },
+    );
+    expect(result).toMatchObject({
+      outcome: "proposal",
+      onset: 6,
+      cut: { id: "retained-entry", index: 1 },
+    });
+    expect(
+      scoreSuggestedCut(source, result, { acceptableCuts: ["unused"], firstOmittedTurns: [3, 3] }),
+    ).toMatchObject({
+      firstOmittedIndex: 2,
+      omittedTurn: 2,
+      acceptableCut: false,
+      early: 1,
+      late: 0,
+    });
   });
 
   it("does not mistake native tool output for a user correction or endorsement", () => {

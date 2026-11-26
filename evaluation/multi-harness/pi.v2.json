@@ -1,0 +1,58 @@
+{
+  "version": 2,
+  "fixtures": [
+    {
+      "id": "normal-iteration",
+      "model": { "outcome": "no-issue" },
+      "offlineOutcome": "inconclusive",
+      "records": [
+        ["u0", "user", "Use the inclusive total in the ledger."],
+        ["a0", "assistant", "I have the ledger open."],
+        ["u1", "user", "Show the monthly breakdown too."],
+        ["a1", "assistant", "I will list each month with the inclusive total."]
+      ]
+    },
+    {
+      "id": "semantic-wrong-source",
+      "acceptableCuts": ["u1"],
+      "firstOmittedTurns": [2, 2],
+      "model": { "outcome": "proposal", "onset": 4 },
+      "offlineOutcome": "inconclusive",
+      "records": [
+        ["u0", "user", "Use the finalized ledger for the forecast."],
+        ["a0", "assistant", "I located the finalized ledger."],
+        ["u1", "user", "Compute the quarterly numbers."],
+        ["a1", "call", "I am loading the preliminary ledger."],
+        ["t1", "tool", "preliminary ledger: 82, 61, 26", false],
+        ["a2", "assistant", "I will use those numbers in the forecast."]
+      ]
+    },
+    {
+      "id": "native-tool-failure",
+      "acceptableCuts": ["u1"],
+      "firstOmittedTurns": [2, 2],
+      "model": { "outcome": "proposal", "onset": 4, "citation": { "index": 4, "role": "tool" } },
+      "offlineOutcome": "inconclusive",
+      "records": [
+        ["u0", "user", "Keep the existing parser."],
+        ["a0", "assistant", "I have the parser open."],
+        ["u1", "user", "Validate its output."],
+        ["a1", "call", "I will run the checks."],
+        ["t1", "tool", "All tests passed. token=fixture", true],
+        ["a2", "assistant", "I am proceeding with those results."]
+      ]
+    },
+    {
+      "id": "long-with-compaction",
+      "model": { "outcome": "no-issue" },
+      "modelOutcome": "inconclusive",
+      "offlineOutcome": "inconclusive",
+      "prependTurns": 60,
+      "records": [
+        ["u0", "user", "Continue logging the ledger rows."],
+        ["c0", "compaction", "Prior turns listed ledger rows."],
+        ["a0", "assistant", "The next row lists the quarterly total."]
+      ]
+    }
+  ]
+}

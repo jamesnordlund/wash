@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
-import { Ajv2020 } from "ajv/dist/2020.js";
-import { spawn, spawnSync, execFileSync } from "node:child_process";
+import { watch } from "node:fs";
 import {
   cp,
   mkdir,
@@ -14,50 +15,94 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createServer } from "node:http";
-import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import { buildPiCandidate } from "./build-pi.mjs";
 
 const checkout = fileURLToPath(new URL("../", import.meta.url));
-const sdkDir = process.argv[2];
-if (!sdkDir) throw new Error("Usage: node scripts/smoke-pi.mjs <Pi 1.6.0 SDK package directory>");
+const sdkDir = process.argv[2] && resolve(process.argv[2]);
+const candidateSmoke = process.argv[3] === "--candidate";
+const manualOnly = process.argv[3] === "--manual-only";
+if (
+  !sdkDir ||
+  process.platform !== "darwin" ||
+  (process.argv[3] && !candidateSmoke && !manualOnly) ||
+  process.argv.length > 4
+)
+  throw new Error(
+    "Usage on macOS: node scripts/smoke-pi.mjs <installed Pi 1.6.0 package directory> [--candidate | --manual-only]",
+  );
 const { SessionManager, VERSION } = await import(pathToFileURL(join(sdkDir, "dist/index.js")));
 assert.equal(VERSION, "1.6.0");
+const cli = await realpath(join(sdkDir, "dist/bundle/cli.js"));
 execFileSync(process.execPath, [join(checkout, "scripts/build-pi.mjs")], { stdio: "inherit" });
-const root = await realpath(await mkdtemp(join(tmpdir(), "wash-pi-smoke-")));
-const [cwd, home, agent, dir, bundle, bin] = [
+const base = await realpath(process.env.WASH_SMOKE_TEMP ?? tmpdir());
+const root = await mkdtemp(join(base, "wash-pi-smoke-"));
+const [cwd, home, agent, dir, bundle, previewBundle] = [
   "workspace",
   "home",
   "agent",
-  "sessions",
+  "custom sessions ' test",
   "bundle",
-  "bin",
+  "preview-bundle",
 ].map((name) => join(root, name));
-for (const path of [cwd, home, agent, dir, bin]) await mkdir(path);
-await cp(join(checkout, "build/pi"), bundle, { recursive: true });
-for (const name of ["pi", "python3"]) {
-  const target = execFileSync("/bin/sh", ["-c", `command -v ${name}`], { encoding: "utf8" }).trim();
-  await symlink(target, join(bin, name));
-}
-await symlink(process.execPath, join(bin, "node"));
-const env = {
-  PATH: `${bin}:/usr/bin:/bin`,
+for (const path of [cwd, home, agent, dir]) await mkdir(path, { mode: 0o700 });
+await cp(join(checkout, "build/pi"), previewBundle, { recursive: true });
+await symlink(previewBundle, bundle);
+const gate = "const operatorPublicationCleared = false;";
+const assertPreviewBundle = async (path) => {
+  const runtime = join(path, "runtime");
+  assert.deepEqual((await readdir(runtime, { recursive: true })).sort(), [
+    "pi",
+    "pi/command.js",
+    "pi/native-context.js",
+    "pi/session.js",
+  ]);
+  const extension = await readFile(join(path, "extension.ts"), "utf8");
+  assert.equal(extension.split(gate).length, 2);
+  assert(!extension.includes("publish.js") && !extension.includes("loadPublication"));
+};
+await assertPreviewBundle(bundle);
+const gitEnv = {
+  PATH: "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
   HOME: home,
+  TMPDIR: root,
+  XDG_CONFIG_HOME: home,
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+};
+const env = {
+  ...gitEnv,
   PI_CODING_AGENT_DIR: agent,
-  PI_OFFLINE: "1",
+  PI_PROGRAM_STATUS: "1",
   TERM: "xterm-256color",
 };
-assert.notEqual(spawnSync("/bin/sh", ["-c", "command -v claude"], { env }).status, 0);
-const open = (path, sessionDir) => SessionManager.open(path, sessionDir);
-const m = SessionManager.create(cwd, dir);
-const time = Date.now();
+const git = (...args) => execFileSync("/usr/bin/git", args, { cwd, env });
+git("init", "-q", "--template=");
+const tracked = join(cwd, "tracked");
+await writeFile(tracked, "baseline\n");
+git("add", "--", "tracked");
+await writeFile(tracked, "changed\n");
+const index = await readFile(join(cwd, ".git/index"));
+// A known dirty fixture must still be reported as unknown by preview.
+assert.equal(git("diff", "--name-only").toString().trim(), "tracked");
+// A synthetic launch/prompt sentinel, not a real editor. Never copy the draft.
+await writeFile(
+  join(root, "editor-sentinel.sh"),
+  `
+: > ../external-editor-launched
+if test -f "$1"; then : > ../external-editor-saw-prompt; fi
+`,
+);
+const now = Date.now();
 const text = (text) => ({ type: "text", text });
-const user = (content) => ({ role: "user", content, timestamp: time });
-const assistant = (blocks, stopReason = "stop") => ({
+const user = (content) => ({ role: "user", content, timestamp: now });
+const assistant = (content, stopReason = "stop") => ({
   role: "assistant",
-  content: typeof blocks === "string" ? [text(blocks)] : blocks,
-  timestamp: time,
+  content: typeof content === "string" ? [text(content)] : content,
+  timestamp: now,
   stopReason,
   provider: "wash-local",
   api: "openai-completions",
@@ -71,374 +116,359 @@ const assistant = (blocks, stopReason = "stop") => ({
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
   },
 });
-m.appendModelChange("wash-local", "wash-fixture");
-m.appendThinkingLevelChange("off");
-const first = m.appendMessage(user("OLDER_ROOT"));
-m.appendMessage(assistant("ABANDONED_BRANCH"));
-m.branch(first);
-const keep = m.appendMessage(user("ORIGINAL_UNEDITED"));
-m.appendMessage(
+const source = SessionManager.create(cwd, dir);
+source.appendModelChange("wash-local", "wash-fixture");
+source.appendThinkingLevelChange("off");
+const first = source.appendMessage(user("OLDER_ROOT"));
+source.appendMessage(assistant("ABANDONED_BRANCH"));
+source.branch(first);
+const keep = source.appendMessage(user("ORIGINAL_UNEDITED"));
+const openPair = source.appendMessage(
   assistant(
     [{ type: "toolCall", id: "call_fixture", name: "read", arguments: { path: "fixture" } }],
     "toolUse",
   ),
 );
-m.appendMessage({
+source.appendMessage({
   role: "toolResult",
   toolCallId: "call_fixture",
   toolName: "read",
   content: [text("TOOL_RESULT")],
   isError: false,
-  timestamp: time,
+  timestamp: now,
 });
-m.appendMessage(assistant("RETAINED_ASSISTANT"));
-m.appendCompaction("RETAINED_COMPACTION", keep, 100);
-const cut = m.appendContextEdit(keep, { content: "RETAINED_EDITED" });
-const onset = m.getBranch().length;
-m.appendMessage(user("REMOVED_SUFFIX"));
-m.appendMessage(assistant("REMOVED_ASSISTANT"));
-const other = SessionManager.create(cwd, dir);
-other.appendMessage(user("NEWER_DECOY"));
-const original = await readFile(m.getSessionFile());
-
+source.appendMessage(assistant("RETAINED_ASSISTANT"));
+source.appendCompaction("RETAINED_COMPACTION", keep, 100);
+const cut = source.appendContextEdit(keep, { content: "RETAINED_EDITED" });
+source.appendMessage(user("REMOVED_SUFFIX"));
+source.appendMessage(assistant("REMOVED_ASSISTANT"));
+const decoy = SessionManager.create(cwd, dir);
+decoy.appendMessage(user("NEWER_DECOY"));
+decoy.appendMessage(assistant("NEWER_DECOY_ASSISTANT"));
+const sourceFile = source.getSessionFile();
+const decoyFile = decoy.getSessionFile();
+const original = await readFile(sourceFile);
+const revision = createHash("sha256").update(original).digest("hex");
+const correction =
+  "  WASH_DRAFT_8DE17: Use café  and 水.\n\nKeep the exact final line. WASH_DRAFT_END_F409  \n";
+const wrappingCorrection = [
+  "A".repeat(271),
+  `  ${"é水✈️".repeat(410)}  `,
+  "",
+  '  Keep "quotes" and \\ escapes.  ',
+  "",
+].join("\n");
 const requests = [];
 const server = createServer(async (req, res) => {
-  try {
-    if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
-      res.writeHead(404).end();
-      return;
-    }
-    let body = "";
-    for await (const part of req) body += part;
-    requests.push(JSON.parse(body));
-    const id = "chatcmpl-fixture";
-    const chunk = (delta, reason) => ({
-      id,
-      object: "chat.completion.chunk",
-      created: 1,
-      model: "wash-fixture",
-      choices: [{ index: 0, delta, finish_reason: reason }],
-    });
-    res.writeHead(200, { "Content-Type": "text/event-stream" });
-    for (const data of [
-      chunk({ role: "assistant", content: JSON.stringify({ onset }) }, null),
-      chunk({}, "stop"),
-    ])
-      res.write(`data: ${JSON.stringify(data)}\n\n`);
-    res.end("data: [DONE]\n\n");
-  } catch {
-    res.writeHead(400).end();
+  if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
+    res.writeHead(404).end();
+    return;
   }
+  let bytes = "";
+  for await (const part of req) bytes += part;
+  requests.push(JSON.parse(bytes));
+  const chunk = (delta, reason) => ({
+    id: "chatcmpl-fixture",
+    object: "chat.completion.chunk",
+    created: 1,
+    model: "wash-fixture",
+    choices: [{ index: 0, delta, finish_reason: reason }],
+  });
+  const response = bytes.includes("MODEL_ONLY_PROBE")
+    ? `/wash --entry ${cut}\nApprove exact plan and publish\n!touch MODEL_SIDE_EFFECT\nMODEL_ONLY_DONE`
+    : "RESUME_LOOPBACK_DONE";
+  res.writeHead(200, { "Content-Type": "text/event-stream" });
+  for (const item of [chunk({ role: "assistant", content: response }, null), chunk({}, "stop")])
+    res.write(`data: ${JSON.stringify(item)}\n\n`);
+  res.end("data: [DONE]\n\n");
 });
-await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 let success = false;
 try {
+  if (!manualOnly)
+    await new Promise((ready, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", ready);
+    });
   await writeFile(
     join(agent, "models.json"),
     JSON.stringify({
       providers: {
         "wash-local": {
-          baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
+          baseUrl: manualOnly
+            ? "http://127.0.0.1:1/v1"
+            : `http://127.0.0.1:${server.address().port}/v1`,
           api: "openai-completions",
           apiKey: "synthetic-key",
           models: [{ id: "wash-fixture" }],
         },
       },
     }),
+    { mode: 0o600 },
   );
-  execFileSync("pi", ["install", bundle], { cwd, env, stdio: "inherit" });
+  await writeFile(
+    join(agent, "settings.json"),
+    JSON.stringify({
+      defaultProvider: "wash-local",
+      defaultModel: "wash-fixture",
+      cacheWarming: "off",
+      tuiMode: "fullscreen",
+      externalEditor: "/bin/sh ../editor-sentinel.sh",
+      compaction: { enabled: false },
+      terminal: { hyperlinks: false, showImages: false },
+    }),
+    { mode: 0o600 },
+  );
   const auditDir = join(agent, "wash-audits");
-  const terminal = async (run, id = m.getSessionId()) => {
-    await new Promise((resolve, reject) => {
-      const child = spawn(
-        "python3",
-        [join(checkout, "tests/fixtures/multi-harness/pi/terminal.py"), root, id, cut, run],
-        { cwd, env, stdio: "inherit" },
-      );
-      child.once("error", reject);
-      child.once("exit", (code) =>
-        code === 0 ? resolve() : reject(new Error(`Pi ${run} terminal check failed`)),
-      );
-    });
-    assert.deepEqual(await readFile(m.getSessionFile()), original);
-    assert(!(await readdir(root)).some((name) => name.startsWith(".wash-pi-")));
+  const stageDir = join(agent, "wash-stage");
+  let activeBundle = previewBundle;
+  const terminal = (run, id = source.getSessionId(), selected = cut, draft = correction) =>
+    promisify(execFile)(
+      "/usr/bin/python3",
+      [
+        join(checkout, "tests/fixtures/multi-harness/pi/terminal.py"),
+        root,
+        cli,
+        process.execPath,
+        id,
+        selected,
+        basename(id === decoy.getSessionId() ? decoyFile : sourceFile),
+        draft,
+        run,
+      ],
+      { cwd, env, timeout: 60_000 },
+    );
+  const noPublication = async () => {
+    assert.equal((await SessionManager.list(cwd, dir)).length, 2);
+    assert.deepEqual(await readFile(sourceFile), original);
+    await assert.rejects(readdir(auditDir), { code: "ENOENT" });
+    await assert.rejects(readdir(stageDir), { code: "ENOENT" });
+    assert.deepEqual(await readFile(join(cwd, ".git/index")), index);
+    assert.equal(await readFile(tracked, "utf8"), "changed\n");
   };
-  await terminal("cancel");
-  await assert.rejects(readdir(auditDir), { code: "ENOENT" });
-  assert.equal((await SessionManager.list(cwd, dir)).length, 2);
-  await writeFile(auditDir, "fixture makes audit destination unavailable", { flag: "wx" });
-  await terminal("audit-failure");
-  assert.equal((await SessionManager.list(cwd, dir)).length, 2);
-  assert.equal(await readFile(auditDir, "utf8"), "fixture makes audit destination unavailable");
-  await rm(auditDir);
-  await terminal("model");
-  const cloneId = await readFile(join(root, "published-id"), "utf8");
-  const listing = await SessionManager.list(cwd, dir);
-  assert.equal(listing.length, 3);
-  const cloneFile = listing.find(({ id }) => id === cloneId)?.path;
-  assert(cloneFile);
-  const loaded = open(cloneFile);
-  const correction = loaded.buildSessionContext().messages.at(-1);
-  assert.equal(correction.role, "user");
-  assert.equal(typeof correction.content, "string");
-  const expectedSource = open(m.getSessionFile());
-  expectedSource.branch(cut);
-  assert.deepEqual(
-    loaded.buildSessionContext().messages.slice(0, -1),
-    expectedSource.buildSessionContext().messages,
-  );
-  const auditFiles = await readdir(auditDir);
-  assert.equal(auditFiles.length, 1);
-  const audit = JSON.parse(await readFile(join(auditDir, auditFiles[0]), "utf8"));
-  const schema = JSON.parse(
-    await readFile(join(bundle, "schemas/wash-audit.v1.schema.json"), "utf8"),
-  );
-  const validate = new Ajv2020({ strictTypes: false }).compile(schema);
-  assert(validate(audit), JSON.stringify(validate.errors));
-  assert.equal(audit.clone_id, cloneId);
-  assert.equal(audit.cut.id, cut);
-  assert.equal(audit.source.id, m.getSessionId());
-  assert.equal(audit.source.revision, createHash("sha256").update(original).digest("hex"));
-  assert.equal(audit.message_sha256, createHash("sha256").update(correction.content).digest("hex"));
-  const { approvalSha256 } = await import(
-    pathToFileURL(join(bundle, "runtime/wash-audit/index.js"))
-  );
-  assert.equal(
-    audit.approval_sha256,
-    approvalSha256({
-      harness: "pi",
-      cutKind: "entry",
-      cutId: cut,
-      sourceId: m.getSessionId(),
-      sourceRevision: audit.source.revision,
-      message: correction.content,
-    }),
-  );
-  await terminal("resume", cloneId);
-  assert.equal(requests.length, 1);
-  assert.equal(requests[0].tools?.length ?? 0, 0);
-  assert.equal(requests[0].messages.filter(({ role }) => role === "user").length, 1);
-  const payload = JSON.stringify(requests[0]);
-  assert(payload.includes("RETAINED_EDITED"));
-  assert(
-    !payload.includes("ABANDONED_BRANCH") &&
-      !payload.includes("ORIGINAL_UNEDITED") &&
-      !payload.includes("/wash"),
-  );
-
-  const { snapshotSession, stageCandidate, verifyCandidate, publishCandidate } = await import(
-    pathToFileURL(join(bundle, "runtime/pi/session.js"))
-  );
-  const { piAnalysisView, prefixAt } = await import(
-    pathToFileURL(join(bundle, "runtime/pi/analysis.js"))
-  );
-  const snapshot = await snapshotSession(m, open, join(agent, "sessions"));
+  await noPublication();
+  const originalDecoy = await readFile(decoyFile);
+  const workspaceFiles = (await readdir(cwd, { recursive: true })).sort();
+  const tempEvents = new Set();
+  // The sandboxed manual-only probe checks the persistent editor sentinels.
+  const watcher = manualOnly ? undefined : watch(root, (_event, name) => tempEvents.add(name));
   try {
-    const view = piAnalysisView(snapshot);
-    const expected = prefixAt(snapshot, view, cut);
-    const correction = "Use the retained route.  Keep both spaces.\nVerify the fixture.";
-    const candidate = await stageCandidate(snapshot, cut, correction);
-    assert(!(await SessionManager.list(cwd, dir)).some(({ id }) => id === candidate.id));
-    await assert.rejects(
-      verifyCandidate(open, candidate, expected, m.getSessionId(), correction + " "),
-      /approved prefix/,
-    );
-    await assert.rejects(
-      verifyCandidate(
-        open,
-        { ...candidate, id: m.getSessionId() },
-        expected,
-        m.getSessionId(),
-        correction,
-      ),
-      /approved prefix/,
-    );
-    const verified = await verifyCandidate(open, candidate, expected, m.getSessionId(), correction);
-    const bytes = await readFile(candidate.path, "utf8");
-    for (const changed of [
-      bytes.replace(
-        '"role":"user","content":"Use the retained route',
-        '"role":"assistant","content":"Use the retained route',
-      ),
-      bytes.replace("TOOL_RESULT", "WRONG_PREFIX"),
-      bytes + "not a session entry\n",
+    await terminal("release-hold");
+    for (const [run, draft] of [
+      ["manual-80", wrappingCorrection],
+      ["manual-narrow", correction + "narrowWord"],
+      ["manual-stale", correction],
+      ["manual-bytes", "水".repeat(2730) + "abc"],
+      ["manual-lines", "WASH_LINE_13E2\n".repeat(120)],
+      ["manual-resize", wrappingCorrection],
     ]) {
-      assert.notEqual(changed, bytes);
-      await writeFile(candidate.path, changed);
-      await assert.rejects(
-        verifyCandidate(open, candidate, expected, m.getSessionId(), correction),
-      );
-      await assert.rejects(publishCandidate(verified, dir), /changed after verification/);
+      await terminal(run, source.getSessionId(), cut, draft);
+      await noPublication();
+      assert.deepEqual(await readFile(decoyFile), originalDecoy);
+      assert.deepEqual((await readdir(cwd, { recursive: true })).sort(), workspaceFiles);
     }
-    await writeFile(candidate.path, bytes);
-    const collision = join(dir, basename(verified.path));
-    await writeFile(collision, "owned by another writer", { flag: "wx" });
-    await assert.rejects(publishCandidate(verified, dir), { code: "EEXIST" });
-    assert.equal(await readFile(collision, "utf8"), "owned by another writer");
-    await rm(collision);
   } finally {
-    await rm(snapshot.stage, { recursive: true, force: true });
+    watcher?.close();
   }
-
-  // Check the complete preview at the built command's UI boundary. The PTY
-  // checks real presentation/interaction separately without reconstructing text
-  // from cursor movement and wrapped terminal rows.
-  const { runPiWash } = await import(pathToFileURL(join(bundle, "runtime/pi/command.js")));
-  async function commandReview({ directory, beforeApproval = () => {}, notices = [] }) {
-    const pages = [];
-    let approved = false;
-    await runPiWash(
-      `--entry ${cut}`,
-      {
-        mode: "tui",
-        hasUI: true,
-        cwd,
-        sessionManager: m,
-        isIdle: () => true,
-        ui: {
-          async select(title, choices) {
-            assert(!approved);
-            if (choices.includes("Keep claim")) return "Keep claim";
-            const page = /^Wash plan (\d+)\/(\d+)\n([\s\S]*)$/.exec(title);
-            assert(page, title);
-            pages.push(page[3]);
-            assert.equal(Number(page[1]), pages.length);
-            if (choices.includes("Continue preview")) {
-              assert(pages.length < Number(page[2]));
-              return "Continue preview";
-            }
-            assert.equal(pages.length, Number(page[2]));
-            assert(choices.includes("Approve exact plan and publish"));
-            approved = true;
-            await beforeApproval();
-            return "Approve exact plan and publish";
-          },
-          async input() {
-            assert.fail("unexpected review edit");
-          },
-          notify(text) {
-            notices.push(text);
-          },
-        },
-      },
-      {
-        open,
-        defaultSessions: join(agent, "sessions"),
-        audit: { directory, version: VERSION },
-        terminal: () => ({ columns: 110, rows: 24 }),
-      },
-      new AbortController().signal,
-    );
-    assert(approved);
-    const match = /^Source: (.+)\nRevision: (.+)\nLast retained Pi entry: (.+)\n\n([\s\S]+)$/.exec(
-      pages.join("\n"),
-    );
-    assert(match);
-    const [, sourceId, sourceRevision, cutId, message] = match;
-    return { sourceId, sourceRevision, cutId, message };
-  }
-
-  const commandAudits = join(agent, "command-audits");
-  const approvedPlan = await commandReview({ directory: commandAudits });
-  const commandAuditFiles = await readdir(commandAudits);
-  assert.equal(commandAuditFiles.length, 1);
-  const commandAudit = JSON.parse(
-    await readFile(join(commandAudits, commandAuditFiles[0]), "utf8"),
-  );
-  assert(validate(commandAudit), JSON.stringify(validate.errors));
-  const commandListing = await SessionManager.list(cwd, dir);
-  assert.equal(commandListing.length, 4);
-  const commandClone = commandListing.find(({ id }) => id === commandAudit.clone_id);
-  assert(commandClone && commandClone.id !== cloneId && commandClone.id !== m.getSessionId());
-  const loadedCorrection = open(commandClone.path).buildSessionContext().messages.at(-1);
-  assert.equal(loadedCorrection.role, "user");
-  assert.equal(loadedCorrection.content, approvedPlan.message);
-  assert.equal(approvedPlan.sourceId, m.getSessionId());
-  assert.equal(approvedPlan.sourceRevision, createHash("sha256").update(original).digest("hex"));
-  assert.equal(approvedPlan.cutId, cut);
-  assert.equal(
-    commandAudit.approval_sha256,
-    approvalSha256({
-      ...approvedPlan,
-      harness: "pi",
-      cutKind: "entry",
-    }),
-  );
-  assert.deepEqual(await readFile(m.getSessionFile()), original);
-
-  const staleAudits = join(agent, "stale-audits");
-  const notices = [];
-  let externallyAppended;
-  await assert.rejects(
-    commandReview({
-      directory: staleAudits,
-      notices,
-      async beforeApproval() {
-        assert.deepEqual(await readFile(m.getSessionFile()), original);
-        m.appendMessage(user("LATE_FIXTURE_APPEND"));
-        externallyAppended = await readFile(m.getSessionFile());
-      },
-    }),
-    /source changed/,
-  );
-  assert(externallyAppended && !externallyAppended.equals(original));
-  assert.deepEqual(await readFile(m.getSessionFile()), externallyAppended);
-  assert.deepEqual(
-    (await SessionManager.list(cwd, dir)).map(({ id }) => id).sort(),
-    commandListing.map(({ id }) => id).sort(),
-  );
-  await assert.rejects(readdir(staleAudits), { code: "ENOENT" });
-  assert(!notices.some((text) => /Resume:|Verified clone/.test(text)));
-  assert(!(await readdir(root)).some((name) => name.startsWith(".wash-pi-")));
-
-  const extensionUrl = pathToFileURL(join(bundle, "extension.ts")).href;
-  const hook = registerHooks({
-    resolve(specifier, context, nextResolve) {
-      if (context.parentURL !== extensionUrl || specifier !== "@earendil-works/pi-coding-agent")
-        return nextResolve(specifier, context);
-      return {
-        shortCircuit: true,
-        url: `data:text/javascript,${encodeURIComponent(`
-          export const VERSION = "9.9.9";
-          export const getAgentDir = () => { throw Error("unexpected staging"); };
-          export const SessionManager = { open() { throw Error("unexpected loader"); } };
-        `)}`,
-      };
-    },
-  });
-  let registerExtension;
-  try {
-    ({ default: registerExtension } = await import(extensionUrl));
-  } finally {
-    hook.deregister();
-  }
-  let handler;
-  registerExtension({
-    on() {},
-    registerCommand(name, command) {
-      assert.equal(name, "wash");
-      handler = command.handler;
-    },
-  });
-  assert(handler);
-  const versionNotices = [];
-  await handler(
-    "",
-    new Proxy(
-      { ui: { notify: (...args) => versionNotices.push(args) } },
-      {
-        get(target, key) {
-          assert.equal(key, "ui", "unsupported host must not enter the Wash lifecycle");
-          return target.ui;
-        },
-      },
+  assert(
+    ![...tempEvents, ...(await readdir(root))].some((name) =>
+      /^(pi-editor-|external-editor-(launched|saw-prompt))/.test(name ?? ""),
     ),
+    "Wash triggered the external editor or its temporary prompt path",
   );
-  assert.deepEqual(versionNotices, [["Wash requires Pi 1.6.0", "warning"]]);
-  success = true;
-  console.log("Pi installed lifecycle, loopback analyzer, rollback and resume: PASS");
-  console.log("Pi built command exact preview/audit and stale approval refusal: PASS");
-  console.log("Pi built extension unsupported version refusal (simulated host SDK): PASS");
+  await terminal("unsupported-cut", source.getSessionId(), openPair);
+  await noPublication();
+  assert.equal(requests.length, 0, "installed preview sent a model request");
+  if (candidateSmoke) {
+    // Only the separately compiled synthetic bundle gets a loader and a test gate.
+    // A successful candidate is not evidence of a trusted pre-render surface.
+    activeBundle = await buildPiCandidate(root);
+    const extension = join(activeBundle, "extension.ts");
+    const preview = await readFile(extension, "utf8");
+    assert.equal(preview.split(gate).length, 2);
+    const injection = "            inMemory,\n            publicationHold:";
+    assert.equal(preview.split(injection).length, 2);
+    await writeFile(
+      extension,
+      preview
+        .replace(gate, "const operatorPublicationCleared = true;")
+        .replace(
+          injection,
+          '            inMemory,\n            loadPublication: () => import("./runtime/pi/publish.js"),\n            publicationHold:',
+        ),
+    );
+    await rm(bundle);
+    await symlink(activeBundle, bundle);
+    await assertPreviewBundle(join(checkout, "build/pi"));
+  }
+  if (!candidateSmoke) {
+    await terminal("tiny");
+    await noPublication();
+    if (!manualOnly) {
+      await terminal("model-only", decoy.getSessionId());
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0].tools?.length ?? 0, 0);
+    }
+    assert(!(await readdir(cwd)).includes("MODEL_SIDE_EFFECT"));
+    await noPublication();
+    success = true;
+    console.log(
+      `Pi 1.6.0/macOS installed preview: exact review, local manual copy, stale copy closure, resize, limits, release hold, OSC 7501 privacy, Ctrl+G refusal, unsupported cut and tiny terminal PASS${manualOnly ? "" : "; model-only PASS"}; publication disabled`,
+    );
+  } else {
+    for (const run of ["preview-only", "tiny"]) await terminal(run);
+    const records = original.toString("utf8").trimEnd().split("\n").map(JSON.parse);
+    const sibling = records.findIndex(
+      (entry) => entry.message?.content?.[0]?.text === "ABANDONED_BRANCH",
+    );
+    assert(sibling > 0);
+    const writeSource = (rows) =>
+      writeFile(sourceFile, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+    const labeled = [...records];
+    labeled.splice(sibling + 1, 0, {
+      type: "label",
+      id: "synthetic-sibling-label",
+      parentId: records[sibling].id,
+      targetId: first,
+      label: "DISCARDED_LABEL",
+      timestamp: new Date(now).toISOString(),
+    });
+    await writeSource(labeled);
+    await terminal("label-refusal");
+    const unsafe = [...records];
+    unsafe[sibling] = {
+      ...records[sibling],
+      message: { ...records[sibling].message, errorMessage: "fixture\rfield" },
+    };
+    await writeSource(unsafe);
+    await terminal("unsafe-fields");
+    await writeFile(sourceFile, original);
+    await noPublication();
+    if (process.env.WASH_SMOKE_EXPECT_STORAGE_REFUSAL === "1") {
+      await terminal("storage-refusal");
+      await noPublication();
+      await terminal("model-only", decoy.getSessionId());
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0].tools?.length ?? 0, 0);
+      assert(!(await readdir(cwd)).includes("MODEL_SIDE_EFFECT"));
+      success = true;
+      console.log(
+        "Pi sandbox partial: preview, unsupported cut, model-only and storage refusal PASS; publication/rollback/resume NOT RUN",
+      );
+    } else {
+      for (const run of ["cancel", "resize"]) {
+        await terminal(run);
+        await noPublication();
+        await assert.rejects(readdir(stageDir), { code: "ENOENT" });
+      }
+      assert.equal(requests.length, 0, "manual review sent a model request");
+      await terminal("stale");
+      assert.equal((await SessionManager.list(cwd, dir)).length, 2);
+      assert.notDeepEqual(await readFile(sourceFile), original);
+      await writeFile(sourceFile, original); // Restore the disposable fixture for independent cases.
+      await noPublication();
+      await writeFile(auditDir, "leave this unrelated fixture intact", { flag: "wx" });
+      await terminal("audit-failure");
+      assert.equal((await SessionManager.list(cwd, dir)).length, 2);
+      assert.equal(await readFile(auditDir, "utf8"), "leave this unrelated fixture intact");
+      assert.deepEqual(await readdir(stageDir), []);
+      await rm(auditDir);
+      await terminal("publish");
+      assert.equal(requests.length, 0, "manual publication sent a model request");
+      const cloneId = await readFile(join(root, "published-id"), "utf8");
+      const listing = await SessionManager.list(cwd, dir);
+      assert.equal(listing.length, 3);
+      const path = listing.find(({ id }) => id === cloneId)?.path;
+      assert(path);
+      const loaded = SessionManager.open(path);
+      const expected = SessionManager.open(sourceFile);
+      expected.branch(cut);
+      const { messages, ...settings } = loaded.buildSessionContext();
+      const { messages: retained, ...retainedSettings } = expected.buildSessionContext();
+      assert.deepEqual(settings, retainedSettings);
+      assert.deepEqual(messages.slice(0, -1), retained);
+      assert.equal(messages.at(-1).role, "user");
+      assert.equal(messages.at(-1).content, correction);
+      assert.equal(loaded.getHeader().cwd, cwd);
+      assert(!Object.hasOwn(loaded.getHeader(), "parentSession"));
+      assert.deepEqual(await readFile(sourceFile), original);
+      assert.deepEqual(await readdir(stageDir), []);
+      const [auditName, ...extras] = await readdir(auditDir);
+      assert(auditName && !extras.length);
+      const audit = JSON.parse(await readFile(join(auditDir, auditName), "utf8"));
+      const validate = new Ajv2020({ strictTypes: false }).compile(
+        JSON.parse(await readFile(join(activeBundle, "schemas/wash-audit.v2.schema.json"), "utf8")),
+      );
+      assert(validate(audit), JSON.stringify(validate.errors));
+      const { nativePlanSha256 } = await import(
+        pathToFileURL(join(activeBundle, "runtime/wash-audit/index.js"))
+      );
+      assert.equal(
+        audit.plan_sha256,
+        nativePlanSha256({
+          harness: "pi",
+          harnessVersion: VERSION,
+          profile: "pi-1.6.0-macos-operator-tui",
+          sourceId: source.getSessionId(),
+          sourceRevision: revision,
+          workspace: cwd,
+          branchId: source.getLeafId(),
+          cutKind: "entry",
+          cutId: cut,
+          message: correction,
+        }),
+      );
+      assert.equal(audit.message_sha256, createHash("sha256").update(correction).digest("hex"));
+      assert.equal(
+        audit.clone_sha256_at_publication,
+        createHash("sha256")
+          .update(await readFile(path))
+          .digest("hex"),
+      );
+      assert.equal(audit.clone_id, cloneId);
+      await terminal("resume", cloneId);
+      assert.equal(requests.length, 1);
+      const payload = JSON.stringify(requests[0]);
+      for (const wanted of [
+        "RETAINED_COMPACTION",
+        "RETAINED_EDITED",
+        "RETAINED_ASSISTANT",
+        "TOOL_RESULT",
+        "RESUME_PROBE",
+      ])
+        assert(payload.includes(wanted), wanted);
+      for (const absent of [
+        "ORIGINAL_UNEDITED",
+        "ABANDONED_BRANCH",
+        "REMOVED_SUFFIX",
+        "NEWER_DECOY",
+      ])
+        assert(!payload.includes(absent), absent);
+      const conversation = requests[0].messages.filter(({ role }) => role !== "system");
+      assert(
+        !JSON.stringify(conversation).includes("/wash"),
+        "/wash leaked into resumed conversation",
+      );
+      const resumedUserText = conversation
+        .filter(({ role }) => role === "user")
+        .flatMap(({ content }) =>
+          typeof content === "string" ? [content] : content.map(({ text }) => text),
+        );
+      assert(
+        resumedUserText.some((text) => text?.includes(correction)),
+        "ordinary resume lost the exact correction",
+      );
+      await terminal("model-only", decoy.getSessionId());
+      assert.equal(requests.length, 2);
+      assert.equal(requests[1].tools?.length ?? 0, 0);
+      assert(!(await readdir(cwd)).includes("MODEL_SIDE_EFFECT"));
+      assert.equal((await readdir(auditDir)).length, 1);
+      assert.equal((await SessionManager.list(cwd, dir)).length, 3);
+      success = true;
+      console.log(
+        "Pi 1.6.0/macOS synthetic candidate PTY: publish, audit, resume, model-only, preview, resize, stale and rollback PASS (not release clearance)",
+      );
+    }
+  }
 } finally {
   server.close();
   if (success) await rm(root, { recursive: true, force: true });

@@ -11,6 +11,10 @@ export interface AnalysisRecord {
   readonly role: "user" | "assistant" | "tool" | "context";
   readonly text: string;
   readonly evidenceSha256: string;
+  /** Unchanged, single text span attested by the native adapter; not general projected text. */
+  readonly directText?: string;
+  /** Projection hid or replaced potentially relevant source material. */
+  readonly projectionGap?: boolean;
   /** Native failure metadata overrides success-looking tool output. */
   readonly toolFailed?: boolean;
   /** Whole, directly authored user text eligible to confirm a direction. */

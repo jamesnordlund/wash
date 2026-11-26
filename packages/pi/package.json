@@ -3,7 +3,7 @@
   "version": "0.1.2",
   "private": true,
   "type": "module",
-  "description": "Wash for Pi: review and verify a corrected session clone",
+  "description": "Wash for Pi: offline cut and correction preview for the active saved session",
   "keywords": [
     "pi-package"
   ],

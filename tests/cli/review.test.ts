@@ -3,7 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { run } from "../../src/cli/index.js";
 import { stageInput, tempCwd, baseDeps } from "./helpers.js";
 
@@ -244,7 +244,9 @@ describe("--review and non-high-confidence gating", () => {
   );
 });
 
-describe("review over subprocess stdin", () => {
+// Exercise the historical pipeline directly as a regression fixture. Neither
+// this driver nor the legacy index is shipped; installed CLI coverage is in skill-smoke.
+describe("legacy review fixture over subprocess stdin", () => {
   let build: Awaited<ReturnType<typeof tempCwd>>;
 
   beforeAll(async () => {
@@ -289,7 +291,10 @@ describe("review over subprocess stdin", () => {
         const child = spawn(
           process.execPath,
           [
-            join(build.cwd, "dist", "cli", "bin.js"),
+            "--input-type=module",
+            "--eval",
+            `import { run } from ${JSON.stringify(pathToFileURL(join(build.cwd, "dist", "cli", "index.js")).href)}; process.exitCode = await run(process.argv.slice(1));`,
+            "--",
             "--input",
             originalPath,
             "--project-root",

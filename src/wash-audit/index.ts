@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
-import { chmod, link, lstat, mkdir, mkdtemp, open, rm } from "node:fs/promises";
+import { linkSync } from "node:fs";
+import { chmod, mkdtemp, open, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { digestPrivateFile, resolvePrivateDirectory } from "../private-state/index.js";
 import type { EvidenceBackedClaim } from "../replacement-tail/index.js";
 
 interface PlanFields {
@@ -132,24 +134,174 @@ export function matchesSuccessAudit(value: unknown, binding: AuditBinding): bool
   }
 }
 
-/** Commit via a no-overwrite link, keeping incomplete bytes out of the final namespace. */
+/** Legacy v1 compatibility; use commitNativeSuccessAudit for new publication. */
 export async function commitSuccessAudit(
   privateDir: string,
   binding: AuditBinding,
 ): Promise<string> {
   const audit = buildAudit(binding);
-  await mkdir(privateDir, { recursive: true, mode: 0o700 });
-  const dir = await lstat(privateDir);
-  if (!dir.isDirectory() || (process.platform !== "win32" && (dir.mode & 0o077) !== 0)) {
-    throw new Error("wash audit: output directory must be private");
+  return commitAudit(await resolvePrivateDirectory(privateDir, { create: true }), audit);
+}
+
+export interface NativeAuditPlan {
+  readonly harness: "pi";
+  readonly harnessVersion: string;
+  readonly profile: string;
+  readonly sourceId: string;
+  readonly sourceRevision: string;
+  readonly workspace: string;
+  readonly branchId: string;
+  readonly cutKind: "entry";
+  readonly cutId: string;
+  readonly message: string;
+}
+
+export interface NativeAuditBinding {
+  readonly plan: NativeAuditPlan;
+  /** Supplied by the trusted reviewer after consuming a one-shot approval, not a credential. */
+  readonly approval: { readonly planSha256: string; readonly sha256: string };
+  /** Supplied by the adapter after independently reopening the same candidate. */
+  readonly verification: VerifiedCandidate & {
+    readonly planSha256: string;
+    readonly cloneSha256: string;
+  };
+}
+
+/** Exact manual plan binding; this digest alone does not authorize publication. */
+export function nativePlanSha256(plan: NativeAuditPlan): string {
+  return sha256(
+    JSON.stringify([
+      "wash-native-plan-v1",
+      plan.harness,
+      plan.harnessVersion,
+      plan.profile,
+      plan.sourceId,
+      plan.sourceRevision,
+      sha256(plan.workspace),
+      plan.branchId,
+      plan.cutKind,
+      plan.cutId,
+      sha256(plan.message),
+    ]),
+  );
+}
+
+function buildNativeAudit({ plan, approval, verification }: NativeAuditBinding) {
+  const planSha256 = nativePlanSha256(plan);
+  if (
+    plan.harness !== "pi" ||
+    plan.cutKind !== "entry" ||
+    !plan.message ||
+    !plan.workspace ||
+    ![
+      plan.sourceId,
+      plan.branchId,
+      plan.cutId,
+      plan.harnessVersion,
+      plan.profile,
+      verification.cloneId,
+      verification.method,
+    ].every((value) => typeof value === "string" && identifier.test(value)) ||
+    ![plan.sourceRevision, approval.sha256, verification.cloneSha256].every(
+      (value) => typeof value === "string" && digest.test(value),
+    ) ||
+    verification.result !== "verified" ||
+    verification.cloneId === plan.sourceId ||
+    approval.planSha256 !== planSha256 ||
+    verification.planSha256 !== planSha256 ||
+    verification.approvalSha256 !== approval.sha256
+  ) {
+    throw new Error("wash audit: verification does not match the approved plan and candidate");
   }
+  return {
+    kind: "wash-audit",
+    version: 2,
+    harness: { id: plan.harness, version: plan.harnessVersion },
+    source: { id: plan.sourceId, revision: plan.sourceRevision },
+    cut: { kind: plan.cutKind, id: plan.cutId },
+    plan_sha256: planSha256,
+    approval_sha256: approval.sha256,
+    message_sha256: sha256(plan.message),
+    clone_id: verification.cloneId,
+    clone_sha256_at_publication: verification.cloneSha256,
+    verification: { method: verification.method, result: verification.result },
+  };
+}
+
+/** Compare a persisted v2 audit to trusted bindings (not to a possibly resumed/mutated clone). */
+export function matchesNativeSuccessAudit(value: unknown, binding: NativeAuditBinding): boolean {
+  try {
+    return isDeepStrictEqual(value, buildNativeAudit(binding));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Trusted adapter only: after no-clobber clone publication, pass the exact returned path,
+ * in the preflighted session directory. This helper does not publish or roll back a clone,
+ * run native readback, establish approval authority, or protect against a same-user adversary.
+ * No resume instruction on rejection; the adapter must handle incomplete publication.
+ */
+export async function commitNativeSuccessAudit(
+  {
+    auditDir,
+    sessionDir,
+    publishedPath,
+    trustedSystemGit,
+    beforeCommit,
+    atCommit,
+  }: {
+    auditDir: string;
+    sessionDir: string;
+    publishedPath: string;
+    trustedSystemGit?: boolean;
+    /** Runs after staged audit sync and clone digest verification, just before the link. */
+    beforeCommit?: () => Promise<void>;
+    /** Last synchronous guard, with no event-loop yield before the link. */
+    atCommit?: () => void;
+  },
+  binding: NativeAuditBinding,
+): Promise<string> {
+  const audit = buildNativeAudit(binding);
+  const session = await resolvePrivateDirectory(sessionDir, { trustedSystemGit });
+  const assertVerifiedBytes = async () => {
+    if ((await digestPrivateFile(session, publishedPath)) !== audit.clone_sha256_at_publication) {
+      throw new Error("wash audit: published clone changed after native verification");
+    }
+  };
+  await assertVerifiedBytes();
+  const dir = await resolvePrivateDirectory(auditDir, {
+    create: true,
+    disjointFrom: session,
+    trustedSystemGit,
+  });
+  return commitAudit(
+    dir,
+    audit,
+    async () => {
+      await assertVerifiedBytes();
+      await beforeCommit?.();
+    },
+    atCommit,
+  );
+}
+
+/** Single commit point for all audit versions. No rename fallback. */
+async function commitAudit(
+  privateDir: string,
+  audit: { approval_sha256: string; clone_id: string },
+  beforeLink?: () => Promise<void>,
+  atLink?: () => void,
+): Promise<string> {
   const path = join(
     privateDir,
     `${audit.approval_sha256}-${sha256(audit.clone_id)}.wash-audit.json`,
   );
-  const stage = await mkdtemp(join(privateDir, ".stage-"));
+  let stage: string | undefined;
   let committed = false;
   try {
+    stage = await mkdtemp(join(privateDir, ".stage-"));
     const temp = join(stage, "audit.json");
     await chmod(stage, 0o700);
     const file = await open(temp, "wx", 0o600);
@@ -159,14 +311,25 @@ export async function commitSuccessAudit(
     } finally {
       await file.close();
     }
-    await link(temp, path);
+    await beforeLink?.();
+    // Do not yield to terminal/source event handlers between this check and the link.
+    atLink?.();
+    linkSync(temp, path);
     committed = true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (!code) throw error;
+    const detail = code === "EEXIST" ? "destination already exists" : "commit unavailable";
+    throw Object.assign(new Error(`wash audit: ${detail}`), { code });
   } finally {
-    try {
-      await rm(stage, { recursive: true, force: true });
-    } catch (error) {
-      // The atomic link is the commit point. A redundant staged copy is not a failed commit.
-      if (!committed) throw error;
+    if (stage) {
+      try {
+        await rm(stage, { recursive: true, force: true });
+      } catch {
+        // The atomic link is the commit point. A redundant staged copy is not a failed commit.
+        if (!committed)
+          throw new Error("wash audit: commit failed and staging cleanup could not be confirmed");
+      }
     }
   }
   return path;

@@ -7,34 +7,27 @@ import { fileURLToPath } from "node:url";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const skillDir = resolve(scriptDir, "..");
-const candidates = [
-  join(skillDir, "runtime", "cli", "bin.js"),
-  resolve(skillDir, "..", "..", "..", "dist", "cli", "bin.js"),
-];
+const runtime = join(skillDir, "runtime", "cli", "bin.js");
 
-let runtime = null;
-for (const candidate of candidates) {
-  try {
-    await access(candidate, constants.R_OK);
-    runtime = candidate;
-    break;
-  } catch {
-    // Try the next supported layout.
-  }
-}
-
-if (runtime === null) {
-  process.stderr.write("wash: runtime is missing; rebuild the skill with `npm run bundle`\n");
+if (
+  !(await access(runtime, constants.R_OK).then(
+    () => true,
+    () => false,
+  ))
+) {
+  process.stderr.write(
+    "wash: preview runtime is missing; install the built skill outside the checkout\n",
+  );
   process.exitCode = 1;
 } else {
   const child = spawn(process.execPath, [runtime, ...process.argv.slice(2)], {
     cwd: process.cwd(),
     env: process.env,
-    stdio: "inherit",
+    stdio: ["ignore", "inherit", "inherit"],
     windowsHide: true,
   });
-  child.on("error", (error) => {
-    process.stderr.write(`wash: could not start runtime: ${error.message}\n`);
+  child.on("error", () => {
+    process.stderr.write("wash: could not start preview runtime\n");
     process.exitCode = 1;
   });
   child.on("exit", (code, signal) => {

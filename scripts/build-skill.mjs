@@ -10,36 +10,21 @@ const runtimeSource = join(root, "dist");
 const bundleRoot = join(root, "build", "skill", "wash");
 
 const packageJson = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
-const compatibility = JSON.parse(
-  await readFile(join(root, "tests", "fixtures", "compatibility", "matrix.json"), "utf8"),
-);
-
+// This is the entire installed runtime. Do not copy dist/ recursively or use
+// barrels: the checkout still compiles legacy regression/evaluation modules.
+const sources = new Map([
+  ["SKILL.md", join(sourceSkill, "SKILL.md")],
+  ["scripts/run.mjs", join(sourceSkill, "scripts", "run.mjs")],
+  ["LICENSE", join(root, "LICENSE")],
+  ["runtime/cli/bin.js", join(runtimeSource, "cli", "bin.js")],
+  ["runtime/session-discovery/preview.js", join(runtimeSource, "session-discovery", "preview.js")],
+]);
 await rm(bundleRoot, { recursive: true, force: true });
-await mkdir(bundleRoot, { recursive: true, mode: 0o755 });
-await cp(sourceSkill, bundleRoot, { recursive: true });
-await cp(join(root, "LICENSE"), join(bundleRoot, "LICENSE"));
-await mkdir(join(bundleRoot, "schemas"), { recursive: true, mode: 0o755 });
-await cp(
-  join(root, "schemas", "wash-manifest.v0.3.schema.json"),
-  join(bundleRoot, "schemas", "wash-manifest.v0.3.schema.json"),
-);
-
-async function copyRuntime(directory) {
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const source = join(directory, entry.name);
-    const rel = relative(runtimeSource, source);
-    const target = join(bundleRoot, "runtime", rel);
-    if (entry.isDirectory()) {
-      await mkdir(target, { recursive: true, mode: 0o755 });
-      await copyRuntime(source);
-    } else if (entry.isFile() && entry.name.endsWith(".js")) {
-      await mkdir(dirname(target), { recursive: true, mode: 0o755 });
-      await cp(source, target);
-    }
-  }
+for (const [path, source] of sources) {
+  const target = join(bundleRoot, path);
+  await mkdir(dirname(target), { recursive: true, mode: 0o755 });
+  await cp(source, target);
 }
-
-await copyRuntime(runtimeSource);
 
 const runtimePackage = {
   name: "wash-skill-runtime",
@@ -56,7 +41,10 @@ await writeFile(
 
 function git(args, fallback) {
   try {
-    return execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    return execFileSync("git", ["--no-optional-locks", ...args], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim();
   } catch {
     return fallback;
   }
@@ -67,11 +55,9 @@ const bundleManifest = {
   name: "wash",
   version: packageJson.version,
   node: packageJson.engines.node,
-  manifest_schema: "0.3",
-  manifest_schema_file: "schemas/wash-manifest.v0.3.schema.json",
+  profile: "preview-only",
   source_commit: git(["rev-parse", "HEAD"], null),
   source_dirty: git(["status", "--porcelain"], "unknown") !== "",
-  tested_claude_versions: compatibility.fixtures.map((fixture) => fixture.claude_code_version),
 };
 await writeFile(
   join(bundleRoot, "bundle.json"),
@@ -85,22 +71,16 @@ async function filesBelow(directory) {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) files.push(...(await filesBelow(path)));
     else if (entry.isFile()) files.push(path);
+    else throw new Error(`bundle: non-regular artifact ${path}`);
   }
   return files;
 }
 
-const allowedExact = new Set([
-  "SKILL.md",
-  "LICENSE",
-  "bundle.json",
-  "package.json",
-  "schemas/wash-manifest.v0.3.schema.json",
-  "scripts/run.mjs",
-]);
+const allowedExact = new Set([...sources.keys(), "bundle.json", "package.json"]);
 const files = await filesBelow(bundleRoot);
 for (const path of files) {
   const rel = relative(bundleRoot, path).split(sep).join("/");
-  if (!allowedExact.has(rel) && !(rel.startsWith("runtime/") && rel.endsWith(".js"))) {
+  if (!allowedExact.has(rel)) {
     throw new Error(`bundle: unexpected artifact ${rel}`);
   }
 }

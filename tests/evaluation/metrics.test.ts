@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { evaluatePredictions } from "../../src/evaluation/index.js";
 
-describe("held-out evaluation metrics", () => {
+describe("evaluation metrics", () => {
+  it("does not report success for absent draft, review, or resume measurements", () => {
+    expect(evaluatePredictions([], [])).toMatchObject({
+      unsupportedFactRate: null,
+      boundaryChangeRate: null,
+      tailChangeRate: null,
+      realResumeSuccessRate: null,
+      meanLatencyMs: null,
+      meanCostUsd: null,
+    });
+  });
   it("reports early and late errors separately with asymmetric loss", () => {
     const metrics = evaluatePredictions(
       [

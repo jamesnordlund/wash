@@ -1,44 +1,15 @@
 # Harness compatibility
 
-| Harness     | Available from checkout                                                                                                | Direct Wash evidence                                                                                                                                    |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code | [Verified `/wash` skill](../README.md#install-the-claude-code-wash-skill)                                              | Claude Code 2.1.220 real resume canary on macOS/Node 22; see the recognition policy below.                                                              |
-| Pi          | [Verified native `/wash` extension](multi-harness.md#build-and-install-pi-from-a-trusted-checkout); accepts 1.6.0 only | Installed cancel, audit rollback, and ordinary resume on Pi 1.6.0, arm64 macOS 26.7.3, Node 24.11.1. Linux and Windows Wash lifecycles were not tested. |
-| Codex       | [Manual handoff only](multi-harness.md#manual-codex-handoff); no verified clone workflow                               | Installed mention and manual paste path exercised on 0.172.0 via `codex exec`; this is not a clone or a native picker test.                             |
+| Harness                      | Supported Wash workflow                                                                                                                                                                                     | Evidence and boundaries                                                                                                                                                         |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code 2.1.332 on macOS | [Read-only preview](claude-code.md) of explicitly selected saved plain-text turns.                                                                                                                          | Launcher acceptance against a synthetic session from two actual CLI print turns. Interactive host coverage and native verification remain unproved.                             |
+| Pi 1.6.0 on macOS            | [Offline preview](multi-harness.md#preview-an-active-saved-session) in a private, idle terminal: browse the active saved branch, edit and review the full multiline draft, then display it for manual copy. | The shipping extension disables publication. No cleared approval profile, clone publication, or native resume handoff. Other Pi versions, platforms, and modes are not covered. |
+| Codex 0.172.0                | [Manual handoff](multi-harness.md#manual-codex-handoff) only.                                                                                                                                               | Installed mention and manual paste exercised via `codex exec`; not a native picker or clone test.                                                                               |
 
-Pi 1.6.0 [ships for macOS, Linux, and Windows](https://github.com/earendil-works/pi/releases/tag/v1.6.0), and upstream's [packaged smoke jobs](https://github.com/earendil-works/pi/actions/runs/44721892416) passed on all three. Pi uses the same [session loader](https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/src/core/session-manager.ts) across platforms. That is upstream coverage, not proof of Wash's terminal, filesystem privacy, or hard-link behavior beyond the tested setup. See [Pi usage and limits](multi-harness.md#verification-and-remaining-limits). Additional Pi versions need their own installed verification.
+## What the evidence covers
 
-## Claude Code recognition policy
+**Claude Code:** The macOS host smoke ran two actual Claude Code 2.1.332 CLI print turns with tools disabled. The second turn resumed the existing synthetic session. Both used a sandboxed canned loopback provider without a real account. The launcher then selected the saved UUID against a newer decoy and browsed the saved turns. This establishes launcher acceptance against that transcript. Native context verification, protected approval, and the full interactive host profile remain unverified. The earlier disposable skill activation and offline packaged launcher smoke cover their own narrower paths.
 
-Session surgery is enabled only when the source passes the full record-shape
-recognizer. Claude Code's recorded version is retained as diagnostic metadata;
-it is not itself a compatibility gate.
+**Pi:** The installed Pi 1.6.0 preview passed the macOS PTY smoke, including long multiline review and the explicit manual copy view. A separate development-only candidate passed same-candidate native readback and ordinary resume by ID, plus stale-review and audit-failure cases. That did not establish a safe approval surface. Security review found that Pi 1.6.0 can render saved fields before `/wash` can inspect them or establish a safe leading review surface. Wash's own display checks cannot protect earlier host rendering. Publication is therefore disabled in the shipped bundle; development readback and resume tests do not clear a shipping profile. The separate T5 safe-display prototype showed promising results, with protected approval still unproved. T6 remains blocked.
 
-| Adapter        | Recognition policy     | Tested fixture                     | Real resume                                                                          |
-| -------------- | ---------------------- | ---------------------------------- | ------------------------------------------------------------------------------------ |
-| `claude-jsonl` | structural fingerprint | sanitized 2.1.220 contract fixture | passed locally on macOS/Node 22 on 2026-08-09; repeatable with `npm run canary:real` |
-
-`/wash doctor` probes the newest local session and reports the detected
-version plus structural compatibility. A successful doctor result is necessary,
-not sufficient: the optional loader canary remains the vendor-authoritative test.
-Versions other than 2.1.220 are structurally accepted when their records match,
-but are reported as untested until a canary result is added. The checked-in
-canary creates a genuine persisted session, washes it, verifies a
-distinct disposable resume, publishes the reviewed target only afterward, and
-removes the temporary project/session directory.
-
-The local canary uses whatever authentication is already configured for the
-installed `claude` command, including a Claude.ai Pro/Max login or another
-supported provider. It does not specifically require `ANTHROPIC_API_KEY`.
-Hosted runners do not inherit local Claude Code credentials and would require a
-separately configured non-interactive provider credential.
-
-Recording a new tested version requires:
-
-1. a sanitized, version-labeled fixture;
-2. adapter recognition and independent validator mutation coverage;
-3. a successful real loader canary;
-4. an updated compatibility matrix.
-
-A schema-shape change requires corresponding recognizer, constructor, validator,
-fixture, and canary updates rather than a version allowlist entry.
+Verification ran on macOS with Node.js 24. Hosted Linux and Windows matrix jobs were not run for this verification. Fixture evaluations do not establish suggestion quality; [held-out evidence](../evaluation/README.md) is still required before suggestions can ship.

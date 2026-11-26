@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   analyzeHeuristically,
   type AnalysisRecord,
@@ -6,38 +7,20 @@ import {
   type AnalyzerProposal,
 } from "../analyzer/index.js";
 import { redactSecrets } from "../core/index.js";
-import type { ExpectedPrefix, PiEntry, PiMessage, Snapshot } from "./session.js";
+import type { PiMessage, Snapshot } from "./session.js";
+import { isKnownPiEntry, legalCuts, textOf } from "./native-context.js";
+export { prefixAt } from "./native-context.js";
 
-const knownEntries = new Set([
-  "message",
-  "model_change",
-  "thinking_level_change",
-  "usage",
-  "compaction",
-  "context_edit",
-  "branch_summary",
-  "custom",
-  "custom_message",
-  "label",
-  "session_info",
-]);
-const knownRoles = new Set([
-  "user",
-  "assistant",
-  "toolResult",
-  "system",
-  "custom",
-  "bashExecution",
-]);
-
-function textOf(content: unknown): string {
+function singleText(content: unknown): string | undefined {
   if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content
-    .flatMap((block) =>
-      block?.type === "text" && typeof block.text === "string" ? [block.text] : [],
-    )
-    .join("\n");
+  if (
+    Array.isArray(content) &&
+    content.length === 1 &&
+    content[0]?.type === "text" &&
+    typeof content[0].text === "string"
+  )
+    return content[0].text;
+  return undefined;
 }
 
 function messageRole(message: PiMessage): AnalysisRecord["role"] {
@@ -46,51 +29,6 @@ function messageRole(message: PiMessage): AnalysisRecord["role"] {
     : message.role === "toolResult"
       ? "tool"
       : "context";
-}
-
-function observeToolMessage(message: PiMessage, pending: Set<string>): boolean {
-  if ((message.role === "assistant" || message.role === "user") && pending.size > 0) return false;
-  if (message.role === "assistant" && Array.isArray(message.content)) {
-    for (const part of message.content) {
-      if (part?.type !== "toolCall") continue;
-      if (typeof part.id !== "string" || !part.id || pending.has(part.id)) return false;
-      pending.add(part.id);
-    }
-  }
-  if (message.role === "toolResult")
-    return typeof message.toolCallId === "string" && pending.delete(message.toolCallId);
-  return true;
-}
-
-function legalCuts(branch: readonly PiEntry[]): AnalysisView["legalCuts"] {
-  const pending = new Set<string>();
-  const seen = new Set<string>();
-  return branch.flatMap((entry, index) => {
-    // Do not propose any cut beyond an unverifiable prefix (including branch summaries
-    // that can carry context from history outside the retained branch).
-    const checked =
-      !seen.has(entry.id) &&
-      entry.parentId === (branch[index - 1]?.id ?? null) &&
-      knownEntries.has(entry.type) &&
-      entry.type !== "branch_summary" &&
-      (entry.type !== "context_edit" ||
-        (typeof entry.targetId === "string" && seen.has(entry.targetId))) &&
-      (entry.type !== "compaction" ||
-        (typeof entry.firstKeptEntryId === "string" &&
-          (entry.firstKeptEntryId === entry.id || seen.has(entry.firstKeptEntryId))));
-    if (
-      !checked ||
-      (entry.type === "message" &&
-        (!entry.message ||
-          !knownRoles.has(entry.message.role) ||
-          !observeToolMessage(entry.message, pending)))
-    )
-      pending.add("");
-    seen.add(entry.id);
-    const substantive =
-      entry.type === "message" || entry.type === "compaction" || entry.type === "context_edit";
-    return substantive && pending.size === 0 ? [{ index, id: entry.id }] : [];
-  });
 }
 
 export function piAnalysisView(snapshot: Snapshot): AnalysisView {
@@ -123,18 +61,32 @@ export function piAnalysisView(snapshot: Snapshot): AnalysisView {
     const message = messages.length === 1 ? messages[0] : undefined;
     // Projected replacements are useful context, but the raw entry digest cannot
     // attest to their wording or authority, regardless of the original role.
-    const role = message && !edited.has(entry.id) ? messageRole(message) : "context";
-    const content =
-      role === "user" && entry.message?.role === "user" ? entry.message.content : undefined;
-    const confirmationText =
-      typeof content === "string"
-        ? content
-        : Array.isArray(content) &&
-            content.length === 1 &&
-            content[0]?.type === "text" &&
-            typeof content[0].text === "string"
-          ? content[0].text
-          : undefined;
+    const native = entry.message;
+    const unchanged =
+      entry.type === "message" &&
+      native !== undefined &&
+      !edited.has(entry.id) &&
+      isDeepStrictEqual(message, native);
+    const role = unchanged ? messageRole(native) : "context";
+    const textOnly =
+      typeof native?.content === "string" ||
+      (Array.isArray(native?.content) &&
+        native.content.every((part) => part?.type === "text" && typeof part.text === "string"));
+    const projectionGap =
+      (entry.type === "message" && (!unchanged || role === "context" || !textOnly)) ||
+      entry.type === "branch_summary" ||
+      entry.type === "custom_message" ||
+      (entry.type !== "message" && entry.type !== "compaction" && messages.length > 0) ||
+      edited.has(entry.id) ||
+      !isKnownPiEntry(entry.type);
+    const directText =
+      unchanged &&
+      !projectionGap &&
+      (role === "user" || role === "tool") &&
+      native.summary === undefined
+        ? singleText(native.content)
+        : undefined;
+    const confirmationText = role === "user" ? directText : undefined;
     if (entry.message?.role === "user")
       logicalTurns.push({
         turnNumber: logicalTurns.length + 1,
@@ -146,7 +98,11 @@ export function piAnalysisView(snapshot: Snapshot): AnalysisView {
     return {
       index,
       role,
-      ...(role === "tool" && entry.message?.isError === true ? { toolFailed: true } : {}),
+      ...(unchanged && role === "tool" && typeof native.isError === "boolean"
+        ? { toolFailed: native.isError }
+        : {}),
+      ...(projectionGap ? { projectionGap: true } : {}),
+      ...(directText !== undefined ? { directText } : {}),
       text: messages
         .filter((m) => m.role !== "system")
         .map((m) => (typeof m.summary === "string" ? m.summary : textOf(m.content)))
@@ -163,32 +119,6 @@ export function piAnalysisView(snapshot: Snapshot): AnalysisView {
     compactionIndices,
     washInvocationIndex: null,
   };
-}
-
-export function prefixAt(snapshot: Snapshot, view: AnalysisView, cut: string): ExpectedPrefix {
-  if (!view.legalCuts.some(({ id }) => id === cut))
-    throw new Error("Pi cut is not a legal active-branch entry");
-  const { source, leaf } = snapshot;
-  source.branch(cut);
-  try {
-    const entries = source.getBranch();
-    const context = source.buildSessionContext();
-    const pending = new Set<string>();
-    if (
-      !context.messages.length ||
-      context.messages.some((m) => !observeToolMessage(m, pending)) ||
-      pending.size
-    ) {
-      throw new Error(
-        "Pi's retained context has an incomplete tool pair after compaction or edits",
-      );
-    }
-    const cwd = source.getHeader()?.cwd;
-    if (!cwd) throw new Error("Pi source has no workspace identity");
-    return { entries, context, cwd };
-  } finally {
-    source.branch(leaf);
-  }
 }
 
 export type Complete = (

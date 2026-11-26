@@ -1,0 +1,10 @@
+{
+  "claude_code_version": "2.1.332",
+  "platform": "macOS arm64",
+  "entrypoint": "sdk-cli",
+  "source": "One native 28-record synthetic capture from two Claude CLI print invocations. The first sets the session UUID and the second resumes that session.",
+  "profile": "Isolated home and Claude config, no accounts, tools disabled, synthetic provider over macOS-sandboxed localhost.",
+  "sanitization": "Preserves record order, field names, container shapes, value types, and parent, leaf and request references. Workspace paths, identifiers, timestamps, user and assistant text, generated prompts and machine details use synthetic replacements. API hashes retain their reference relationships as placeholders.",
+  "workspace_placeholder": "/wash-claude-preview-fixture",
+  "live_smoke": "npm run bundle && node scripts/smoke-claude-preview.mjs --live"
+}

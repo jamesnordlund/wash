@@ -1,38 +1,29 @@
 # Wash for Pi and Codex
 
-Pi has native `/wash`: it reviews, verifies, and publishes a corrected session clone you can resume. The extension is available from a trusted checkout and accepts **Pi 1.6.0** only. The installed Wash lifecycle was tested on macOS; see the [compatibility matrix](compatibility.md) for upstream platform evidence and what it does not cover. Codex currently has an optional manual handoff, not a clone workflow. Begin with disposable sessions.
+**Pi 1.6.0 on macOS is preview-only.** Wash does not approve, publish, or hand off a native resume command in any shipping Pi profile. Codex has a separate manual handoff, not a clone workflow. Start with disposable sessions.
 
-## Build and install Pi from a trusted checkout
+## Build Pi from a trusted checkout
+
+With Node.js 22+ and npm:
 
 ```sh
 npm ci --ignore-scripts
 npm run bundle:pi
-pi install /absolute/path/to/Wash/build/pi
 ```
 
-Keep the built directory in place, or copy it to a durable path before installing. A local Pi package is loaded from its installed path; `pi install` does not copy it. `npm run verify` and the Claude bundle both clean `build/`, so run those first or install the Pi bundle from outside `build/`. Wash is not published to a registry. Remove the extension with `pi remove /absolute/path/to/Wash/build/pi`, using the same path you installed.
+Keep the whole bundle together in a trusted location. To load it explicitly, start Pi from the saved session's workspace with `pi -e /absolute/path/to/Wash/build/pi/extension.ts`; no `pi install` is needed. The Pi bundle stays at `build/pi/` across Claude bundling, installation, and `npm run verify`. To remove all build outputs explicitly, run `npm run clean`.
 
-## Review and resume
+## Preview an active saved session
 
-Run `/wash` in an idle interactive Pi session with a persisted source. Wash binds the current session and active branch, not the newest session on disk. The default analyzer asks before sending short, redacted transcript excerpts to your configured Pi chat model. This is a separate tool-free classification request, not a turn in the live session. Redaction is best effort; don't send sensitive sessions unless the configured provider is appropriate. The analyzer reports its actual backend, including any offline fallback. It does not call Claude.
+Use a private terminal you control, not an agent-launched shell or a terminal the agent can drive. Open a trusted, disposable saved session in Pi. Wash works offline during preview; launching Pi, loading other extensions, or sending chat turns in Pi is outside that no-provider guarantee.
 
-- `/wash --heuristics-only` performs offline automatic scoring.
-- `/wash --entry ID` selects an explicit legal Pi entry without calling the model. IDs are Pi branch entries, not Claude turn numbers.
+1. In the idle Pi UI, enter `/wash`. Browse cuts on the active saved branch. Check the retained and omitted counts and the nearby excerpts; Wash does not pick a source by recency. Some cuts are unavailable if Wash cannot establish a supported retained prefix or closed tool pairs. A retained compaction summary can still carry earlier reasoning.
+2. Open **Edit full correction** and write the entire multiline draft yourself. Use the on-screen newline key; Esc cancels. The editor is in-memory and does not support Ctrl+G or any external-editor action. Read each preview page and check the source, workspace, cut, and correction. Each quoted string represents one line; quotes and the `↩` soft-wrap marks are display notation, not part of your draft. If the display is too small, enlarge the terminal and restart preview. If the source changes, start over.
+3. After reviewing every page, choose **Show correction for manual copy**, edit, return to cut browsing, or cancel. The copy view only displays your correction. Wash never copies automatically, and the bytes your terminal puts on the clipboard when you copy are outside the preview guarantee. If the source becomes stale, run `/wash` and review again. Wash carries forward no prefix or session, calls no provider, and saves no draft, clone, or audit.
 
-Review the source, revision, last retained entry, and exact final message. You can keep, edit, or drop proposed claims before the final approval. A small terminal or unsafe-to-display text can cause review to stop. Escape or **Cancel Wash** publishes nothing. A source revision change requires a fresh review.
+The workspace advisory appears separately from the correction. Preview does not launch Git: it cannot enforce a read-only, no-exec, no-network boundary for the query. **Git status unknown** does not mean clean or reverted. Check the workspace independently.
 
-Wash reopens the candidate privately with Pi's session loader and checks the retained branch and effective context (including compaction and context edits) plus the exact final user message. Unsupported or ambiguous cuts fail closed. When the verified clone and audit are committed, the command prints `pi --session <clone-id>`. For a source opened with a custom `--session-dir`, resume from the same workspace with that same session directory. Wash never switches or writes to your source session.
-
-Pi's JSON audit uses [`wash-audit` v1](../schemas/wash-audit.v1.schema.json), separate from Claude's v0.3 manifest. It lives under `wash-audits/` inside Pi's agent directory (`~/.pi/agent` by default) and contains the source and clone IDs, revision, cut, digests, and claim provenance—not the whole transcript or corrective message. The clone and the audit are separate filesystem operations: Wash withholds the resume instruction until both succeed and tries to remove its own clone on audit failure. A process or machine crash between those operations is not an atomic rollback. Never treat a candidate with no matching success audit as a completed wash. Publication requires same-filesystem hard links. Keep the session and agent directories private; POSIX mode bits do not establish Windows ACL privacy.
-
-## Verification and remaining limits
-
-```sh
-node scripts/smoke-pi.mjs /absolute/path/to/pi-coding-agent
-node scripts/evaluate-multi-harness.mjs
-```
-
-The smoke was run on arm64 macOS 26.7.3 with Node 24.11.1 and Pi 1.6.0. It uses Python 3, a disposable agent directory, and a loopback provider. The installed terminal checks cover cancellation, audit failure rollback, publication, and normal resume by ID. Separate built-bundle checks compare the complete review preview to the loaded correction and audit, refuse a stale approval, and exercise the version guard with a simulated mismatched SDK. The local evaluator covers clean, known-correction, and repeated-failure fixtures with a scripted classifier and the offline heuristic. Earlier synthetic tests of the configured Pi model passed 3/3 initial and 6/6 held-out cases without fallback for that configuration; these small sets do not establish broader model quality or parity.
+Wash renders excerpts and the draft in the local review component, not in Pi's OSC 7501 program-status message. The visible terminal output is not confidential from terminal logging, recording, or anyone who can read the terminal. Separately, Pi itself renders its saved-session transcript before Wash can inspect it. Wash does not make that host rendering safe for untrusted sources. See [compatibility](compatibility.md) for the publication hold and the distinction between installed preview and development tests.
 
 ## Manual Codex handoff
 

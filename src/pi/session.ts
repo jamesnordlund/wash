@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { chmod, link, lstat, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { constants } from "node:fs";
+import { lstat, open as openFile, realpath } from "node:fs/promises";
+import { dirname, isAbsolute, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 export interface PiMessage {
@@ -8,6 +9,8 @@ export interface PiMessage {
   content?: unknown;
   summary?: unknown;
   toolCallId?: unknown;
+  toolName?: unknown;
+  stopReason?: unknown;
   isError?: unknown;
 }
 export interface PiEntry {
@@ -51,84 +54,105 @@ export interface Snapshot {
   sourceId: string;
   revision: string;
   leaf: string;
-  dir: string;
-  stage: string;
   source: PiSession;
-  assertFresh(active: ActiveSession): Promise<void>;
 }
 
-function within(parent: string, child: string): boolean {
-  const rel = relative(parent, child);
-  return rel === "" || (!isAbsolute(rel) && !/^\.\.(?:[/\\]|$)/.test(rel));
-}
+type CapturedSnapshot = Snapshot & {
+  workspace: string;
+  dir: string;
+  bytes: Buffer;
+  publicationRefusal?: string;
+  assertFresh(active: ActiveSession, cwd: string): Promise<void>;
+};
 
 async function sessionBytes(file: string): Promise<Buffer> {
-  const info = await lstat(file);
-  if (!info.isFile() || info.size > MAX_SESSION_BYTES)
-    throw new Error("Pi source is not a supported regular session file");
-  const bytes = await readFile(file);
-  if (bytes.length !== info.size || !bytes.length || bytes.at(-1) !== 10)
-    throw new Error("Pi source changed during capture or is incomplete");
-  return bytes;
+  const handle = await openFile(
+    file,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const info = await handle.stat({ bigint: true });
+    if (!info.isFile() || info.size > MAX_SESSION_BYTES || info.size < 1n)
+      throw new Error("Pi source is not a supported regular session file");
+    const same = (other: typeof info) =>
+      info.dev === other.dev &&
+      info.ino === other.ino &&
+      info.size === other.size &&
+      info.mtimeNs === other.mtimeNs &&
+      info.ctimeNs === other.ctimeNs;
+    const bytes = Buffer.alloc(Number(info.size));
+    const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+    if (
+      bytesRead !== bytes.length ||
+      bytes.at(-1) !== 10 ||
+      !same(await handle.stat({ bigint: true })) ||
+      !same(await lstat(file, { bigint: true }))
+    )
+      throw new Error("Pi source changed during capture or is incomplete");
+    return bytes;
+  } finally {
+    await handle.close();
+  }
 }
 
 export async function snapshotSession(
   active: ActiveSession,
-  open: OpenSession,
-  defaultSessions: string,
-): Promise<Snapshot> {
+  cwd: string,
+  inMemory: (cwd: string, entries: unknown[]) => PiSession,
+): Promise<CapturedSnapshot> {
   const file = active.getSessionFile();
   const sourceId = active.getSessionId();
   const leaf = active.getLeafId();
-  if (!file || !leaf || !identifier.test(sourceId))
+  if (!file || !leaf || !identifier.test(sourceId) || !identifier.test(leaf))
     throw new Error("Wash needs an active, persisted Pi session");
-  const dir = await realpath(active.getSessionDir());
-  const defaultRoot = resolve(defaultSessions);
-  const defaultReal = await realpath(defaultRoot).catch(async (error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error;
-    return join(await realpath(dirname(defaultRoot)), basename(defaultRoot));
-  });
-  const stageParent = dirname(within(defaultReal, dir) ? defaultReal : dir);
-  if (within(dir, stageParent) || within(defaultReal, stageParent))
-    throw new Error("Pi session directories leave no private staging location");
+  const dir = resolve(active.getSessionDir());
+  if (dirname(file) !== dir || resolve(file) !== file)
+    throw new Error("Pi source is not directly inside its session directory");
   const bytes = await sessionBytes(file);
   const { header, entries } = parseSession(bytes);
-  if (header.id !== sourceId) throw new Error("Pi source format or identity is not supported");
+  const publicationRefusal = persistedReviewRefusal(header, entries);
+  if (header.id !== sourceId || !isAbsolute(header.cwd))
+    throw new Error("Pi source format or identity is not supported");
+  const workspace = await realpath(cwd);
+  if ((await realpath(header.cwd)) !== workspace)
+    throw new Error("Pi source workspace does not match this invocation");
   const revision = digest(bytes);
-  const assertFresh = async (current: ActiveSession) => {
+  const source = inMemory(header.cwd, [header, ...entries]);
+  const branch = source.getBranch(leaf);
+  if (
+    source.getHeader()?.cwd !== header.cwd ||
+    source.getSessionId() !== sourceId ||
+    !isDeepStrictEqual(source.getEntries(), entries) ||
+    branch.at(-1)?.id !== leaf ||
+    !isDeepStrictEqual(branch, active.getBranch())
+  )
+    throw new Error("Pi could not reopen the same active branch from the source snapshot");
+  const assertFresh = async (current: ActiveSession, currentCwd: string) => {
     if (
+      (await realpath(currentCwd)) !== workspace ||
+      (await realpath(header.cwd)) !== workspace ||
+      digest(await sessionBytes(file)) !== revision ||
       current.getSessionFile() !== file ||
       current.getSessionId() !== sourceId ||
       current.getLeafId() !== leaf ||
-      (await realpath(current.getSessionDir())) !== dir ||
-      digest(await sessionBytes(file)) !== revision
-    ) {
+      resolve(current.getSessionDir()) !== dir ||
+      !isDeepStrictEqual(branch, current.getBranch())
+    )
       throw new Error("Pi source changed; run /wash again to review a fresh plan");
-    }
   };
-  const stage = await mkdtemp(join(stageParent, ".wash-pi-"));
-  try {
-    await chmod(stage, 0o700);
-    const path = join(stage, "snapshot.jsonl");
-    await writeFile(path, bytes, { flag: "wx", mode: 0o600 });
-    const source = open(path, stage);
-    const branch = source.getBranch(leaf);
-    if (
-      source.getSessionId() !== sourceId ||
-      !isDeepStrictEqual(source.getEntries(), entries) ||
-      branch.at(-1)?.id !== leaf ||
-      JSON.stringify(branch) !== JSON.stringify(active.getBranch()) ||
-      !bytes.equals(await readFile(path))
-    ) {
-      throw new Error("Pi could not reopen the same active branch from the source snapshot");
-    }
-    await assertFresh(active);
-    source.branch(leaf);
-    return { sourceId, revision, leaf, dir, stage, source, assertFresh };
-  } catch (error) {
-    await rm(stage, { recursive: true, force: true });
-    throw error;
-  }
+  await assertFresh(active, cwd);
+  source.branch(leaf);
+  return {
+    sourceId,
+    revision,
+    leaf,
+    dir,
+    workspace,
+    bytes,
+    source,
+    publicationRefusal,
+    assertFresh,
+  };
 }
 
 function parseSession(bytes: Buffer) {
@@ -153,7 +177,29 @@ function parseSession(bytes: Buffer) {
     }
     ids.add(entry.id);
   }
-  return { header, entries };
+  return { header: { ...header, cwd: header.cwd, id: header.id }, entries };
+}
+
+// Check decoded JSON, not its escaped bytes or just Wash's snippets. Pi can
+// render saved fields like errorMessage, metadata, and sibling labels itself.
+function persistedReviewRefusal(
+  header: unknown,
+  entries: readonly (Record<string, unknown> | null)[],
+): string | undefined {
+  const unsafe = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\uFFFD]/u;
+  function safe(value: unknown, depth = 0): boolean {
+    if (depth > 64) return false;
+    if (typeof value === "string") return !unsafe.test(value.replaceAll("\n", ""));
+    if (value === null || typeof value !== "object") return true;
+    return Object.entries(value).every(
+      ([key, child]) => !unsafe.test(key) && safe(child, depth + 1),
+    );
+  }
+  if (!safe(header) || entries.some((entry) => !safe(entry)))
+    return "saved Pi fields cannot be safely rendered on the operator terminal";
+  if (entries.some((entry) => entry?.type === "label"))
+    return "Pi can copy session-wide labels from discarded history";
+  return undefined;
 }
 
 export interface ExpectedPrefix {
@@ -162,84 +208,11 @@ export interface ExpectedPrefix {
   entries: readonly PiEntry[];
 }
 
-export async function stageCandidate(snapshot: Snapshot, cut: string, message: string) {
-  const source = snapshot.source;
-  const path = source.createBranchedSession(cut);
-  if (
-    !path ||
-    dirname(path) !== snapshot.stage ||
-    path === join(snapshot.stage, "snapshot.jsonl")
-  ) {
-    throw new Error("Pi did not create a candidate in the private stage");
-  }
-  const correctionId = source.appendMessage({
-    role: "user",
-    content: message,
-    timestamp: Date.now(),
-  });
-  const info = await lstat(path);
-  if (!info.isFile() || info.nlink !== 1)
-    throw new Error("Pi candidate is not a private regular file");
-  await chmod(path, 0o600);
-  return { path, id: source.getSessionId(), correctionId };
-}
-
-type Candidate = Awaited<ReturnType<typeof stageCandidate>>;
-
-export async function verifyCandidate(
-  open: OpenSession,
-  candidate: Candidate,
-  expected: ExpectedPrefix,
-  sourceId: string,
-  correction: string,
-) {
-  const bytes = await sessionBytes(candidate.path);
-  const raw = parseSession(bytes);
-  const loaded = open(candidate.path);
-  const leaf = loaded.getBranch().at(-1);
-  const prefixEntries = (entries: readonly PiEntry[]) =>
-    entries.filter((e) => e.type !== "label").map(({ parentId: _parent, ...e }) => e);
-  const entries = loaded.getBranch();
-  const validTree =
-    loaded.getEntries().length === entries.length &&
-    entries.every((e, i) => e.parentId === (entries[i - 1]?.id ?? null));
-  const { messages, ...settings } = loaded.buildSessionContext();
-  const { messages: expectedMessages, ...expectedSettings } = expected.context;
-  const last = messages.at(-1);
-  if (
-    !identifier.test(candidate.id) ||
-    candidate.id === sourceId ||
-    loaded.getSessionId() !== candidate.id ||
-    loaded.getHeader()?.version !== 3 ||
-    raw.header.cwd !== expected.cwd ||
-    loaded.getHeader()?.cwd !== expected.cwd ||
-    !isDeepStrictEqual(loaded.getEntries(), raw.entries) ||
-    !bytes.equals(await sessionBytes(candidate.path)) ||
-    !validTree ||
-    leaf?.id !== candidate.correctionId ||
-    leaf.type !== "message" ||
-    leaf.message?.role !== "user" ||
-    leaf.message.content !== correction ||
-    !isDeepStrictEqual(prefixEntries(entries.slice(0, -1)), prefixEntries(expected.entries)) ||
-    !isDeepStrictEqual(settings, expectedSettings) ||
-    !isDeepStrictEqual(messages.slice(0, -1), expectedMessages) ||
-    last?.role !== "user" ||
-    last.content !== correction
-  ) {
-    throw new Error("Pi candidate did not reopen with the approved prefix and exact user message");
-  }
-  return { ...candidate, method: "pi-session-manager", sha256: digest(bytes) } as const;
-}
-
-/** Publish a verified candidate without overwriting an existing session. */
-export async function publishCandidate(
-  candidate: Awaited<ReturnType<typeof verifyCandidate>>,
-  dir: string,
-): Promise<string> {
-  const path = join(dir, basename(candidate.path));
-  if (digest(await sessionBytes(candidate.path)) !== candidate.sha256) {
-    throw new Error("Pi candidate changed after verification");
-  }
-  await link(candidate.path, path);
-  return path;
-}
+// Shared read-only validation for the development publisher's native readback.
+export const sessionReadback = {
+  digest,
+  identifier,
+  parseSession,
+  persistedReviewRefusal,
+  sessionBytes,
+};

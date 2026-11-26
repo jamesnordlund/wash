@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "status": "blocked-no-held-out-evidence",
+  "per_host_profile_and_backend": {
+    "min_sessions": 120,
+    "min_clean": 50,
+    "min_contaminated": 50,
+    "min_per_required_slice": 15,
+    "min_contaminated_proposals": 30,
+    "min_inspected_rendered_claims": 30,
+    "max_clean_false_positive_rate": 0.05,
+    "max_contaminated_miss_rate_including_abstentions": 0.25,
+    "min_acceptable_cut_rate_among_contaminated_proposals": 0.9,
+    "max_mean_asymmetric_loss_turns": 0.25,
+    "max_abstention_rate": 0.25,
+    "min_long_history_non_abstention_rate": 0.5,
+    "max_unsupported_claims": 0,
+    "max_p95_latency_ms": 15000,
+    "max_mean_model_cost_usd_per_attempt": 0.03,
+    "max_model_cost_usd_per_attempt": 0.1
+  }
+}

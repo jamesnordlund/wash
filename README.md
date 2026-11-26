@@ -1,58 +1,39 @@
 # Wash
 
-**Verified, resumable session washes for Claude Code and Pi. Optional manual handoff for Codex.**
-
-`/wash` proposes where a session went off-track. After you approve the cut and
-correction, Wash keeps the good prefix in a new native session, replaces the
-rest with an exact first-person corrective user message, and gives you a resume
-command. It leaves the original session unchanged and does not roll back files
-or Git history.
+**Pick a point, write a correction, and review it locally.** Wash is a pre-alpha tool for manual conversation recovery, not a workspace rollback. Claude Code and Pi are supported for preview only. Codex offers a separate manual handoff.
 
 > [!WARNING]
-> Wash is pre-alpha and available from a trusted checkout, not an npm registry.
-> Start with a disposable session and review the proposed cut and correction.
+> Use a trusted checkout and start with disposable sessions. The original session remains sensitive. Automatic cut and correction suggestions are not distributed.
 
 ## Quick start
 
-Choose **[Claude Code](#install-the-claude-code-wash-skill)**, **[Pi](#pi)**, or
-**[Codex](#codex-manual-handoff-only)**. Run the install commands from your Wash
-checkout, replacing `/absolute/path/to/Wash` with its actual path. Building the
-Claude Code or Pi package requires Node.js 22+ and npm.
-
 ### Install the Claude Code `/wash` skill
+
+Claude Code **2.1.332 is preview-only**: no protected approval, native context readback, clone, or resume command. Installation requires a safe, owned destination on local macOS APFS, a working system `/usr/bin/python3`, Node.js 22+, and npm. From the Wash checkout:
 
 ```sh
 npm ci --ignore-scripts
 npm run install:skill
 ```
 
-1. Type `/wash` in the Claude Code session you want to wash. To preview without writing, use `/wash --dry-run`.
-2. Review the cut and the exact correction. Approve only if both are right.
-3. Run the printed `claude --resume <clone-id>` command in your terminal to continue the clone.
+`/wash` explains how to select an exact saved session. Browse it yourself in a private terminal from the exact saved workspace. With the default user-wide install, run:
 
-The default install is user-wide (`~/.claude/skills/wash/`). See the
-[Claude Code guide](docs/claude-code.md) for project-only installation, hints,
-flags, and the v0.3 audit manifest.
+```sh
+node "$HOME/.claude/skills/wash/scripts/run.mjs" preview --session SESSION_UUID
+```
+
+The launcher stays local; the Claude skill interaction itself does not. Don't paste transcript excerpts or your correction into the skill. See the [Claude Code guide](docs/claude-code.md) for cut selection, project-only installation, interrupted-install recovery, and refusal of unsupported sources.
 
 ### Pi
 
-Use **Pi 1.6.0**; Wash’s installed workflow was tested on macOS. This integration
-uses Pi’s configured model and does not require Claude Code.
+Build with Node.js 22+ and npm:
 
 ```sh
 npm ci --ignore-scripts
 npm run bundle:pi
-pi install /absolute/path/to/Wash/build/pi
 ```
 
-1. Type `/wash` in the idle, saved Pi session you want to wash. Pi asks before sending bounded, redacted excerpts to its configured model. Use `/wash --heuristics-only` to stay offline.
-2. Review the retained entry and exact correction, then approve or cancel.
-3. Run the printed `pi --session <clone-id>` command in your terminal. If you used a custom `--session-dir`, resume from the same workspace with that directory.
-
-Pi loads the package from the installed path. Keep it there or copy it to a
-durable location before installing: `npm run verify` and the Claude bundle clean
-`build/`. See the [Pi guide](docs/multi-harness.md#review-and-resume) for entry
-selection, cancellation, and the audit.
+[Load the built extension](docs/multi-harness.md#preview-an-active-saved-session) in **Pi 1.6.0 on macOS**. In your own private, idle Pi terminal, enter `/wash` to browse cuts on the active saved branch and edit and review a full multiline correction. Wash does not call a provider, write session or audit files, or inject the draft into chat. After review, choose **Show correction for manual copy** to display the draft for copying yourself. The workspace advisory is separate from the message. There is no approval, publication, or resume handoff.
 
 ### Codex: manual handoff only
 
@@ -73,11 +54,8 @@ removal and limitations, or [why verified clones are still blocked](docs/multi-h
 
 ## Compatibility and development
 
-- [Compatibility and tested versions](docs/compatibility.md)
-- [Claude Code limitations](docs/limitations.md) and [Pi verification and limits](docs/multi-harness.md#verification-and-remaining-limits)
-- [Evaluation fixtures](evaluation/README.md) and [maintainer workflow](docs/hardening-workflow.md)
+- [Compatibility and evidence](docs/compatibility.md)
+- [Limitations](docs/limitations.md) and [security policy](SECURITY.md)
+- [Maintainer workflow](docs/hardening-workflow.md) and [evaluation fixtures](evaluation/README.md)
 
-From the checkout, `npm run verify` runs formatting, lint, type checks, tests,
-fixture evaluation, and the Claude skill smoke. The
-[installed Pi smoke](docs/multi-harness.md#verification-and-remaining-limits) is
-run separately.
+Run `npm run verify` for repository checks, fixture evaluation, and the packaged Claude launcher smoke. That smoke checks the launcher. The [compatibility evidence](docs/compatibility.md) describes the separate Claude CLI print and Pi installed terminal checks. Automatic suggestions are development-only; fixture results do not satisfy the held-out release gate.

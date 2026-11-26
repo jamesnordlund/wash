@@ -70,8 +70,8 @@ for (const label of corpus.labels) {
     predictedOnsetTurn: turn,
     unsupportedClaims: 0,
     totalClaims: 0,
-    humanChangedBoundary: false,
-    humanChangedTail: false,
+    humanChangedBoundary: null,
+    humanChangedTail: null,
     resumeSucceeded: null,
   });
 }
@@ -84,8 +84,8 @@ const failures = [];
 if (metrics.falsePositives > gates.max_false_positives) failures.push("false-positive gate");
 if (metrics.falseNegatives > gates.max_false_negatives) failures.push("false-negative gate");
 if (unacceptable > gates.max_unacceptable_boundaries) failures.push("boundary gate");
-if (metrics.unsupportedFactRate > gates.max_unsupported_fact_rate)
-  failures.push("unsupported-fact gate");
+// The legacy onset-only probe renders no drafts. Grounding is gated by the shared
+// suggestion evaluation below, never inferred from an empty claim denominator.
 
 const result = {
   version: 1,
@@ -101,8 +101,9 @@ if (!validateResult(result)) {
 await mkdir(outputDir, { recursive: true });
 await writeFile(outputPath, `${JSON.stringify(result, null, 2)}\n`, { mode: 0o600 });
 process.stdout.write(
-  `fixture evaluation: ${failures.length === 0 ? "passed" : "failed"} ` +
-    `(${metrics.acceptableBoundaries}/${metrics.contaminatedSessions} acceptable contaminated boundaries)\n` +
+  `legacy heuristic onset probe: ${failures.length === 0 ? "passed" : "failed"} ` +
+    `(${metrics.acceptableBoundaries}/${metrics.contaminatedSessions} acceptable contaminated onsets)\n` +
     `result: ${outputPath}\n`,
 );
 if (failures.length > 0) process.exitCode = 1;
+await import("./evaluate-multi-harness.mjs");

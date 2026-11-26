@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
 import { Ajv2020 } from "ajv/dist/2020.js";
+import { afterEach, describe, expect, it, type TestContext } from "vitest";
+import { resolvePrivateDirectory } from "../../src/private-state/index.js";
 import {
   approvalSha256,
   commitSuccessAudit,
@@ -13,6 +14,8 @@ import {
 } from "../../src/wash-audit/index.js";
 import { manifestContext } from "../manifest/helpers.js";
 import { buildManifest } from "../../src/manifest/index.js";
+
+const hash = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 
 const plan: AuditPlan = {
   harness: "pi",
@@ -44,14 +47,65 @@ function binding(p: AuditPlan = plan): AuditBinding {
     },
   };
 }
+function expectedAudit(p: AuditPlan) {
+  return {
+    kind: "wash-audit",
+    version: 1,
+    harness: { id: p.harness, version: "1.6.0" },
+    source: { id: p.sourceId, revision: p.sourceRevision },
+    cut: { kind: p.cutKind, id: p.cutId },
+    message_sha256: hash(p.message),
+    approval_sha256: hash(
+      JSON.stringify([
+        "wash-approval-v1",
+        p.harness,
+        p.sourceId,
+        p.sourceRevision,
+        p.cutKind,
+        p.cutId,
+        hash(p.message),
+      ]),
+    ),
+    active_claims: [
+      {
+        id: "claim-id",
+        kind: "verified-fact",
+        origin: "transcript",
+        text_sha256: hash("Use the verified state."),
+        evidence: [{ snapshot_index: 2, source_record_sha256: "b".repeat(64) }],
+      },
+    ],
+    clone_id: "clone-id",
+    verification: { method: "native-loader", result: "verified" },
+  };
+}
+const plans = [plan, { ...plan, harness: "codex", cutKind: "turn" }] as const;
 const schema = JSON.parse(
   await readFile(new URL("../../schemas/wash-audit.v1.schema.json", import.meta.url), "utf8"),
 );
 const validate = new Ajv2020().compile(schema);
 const dirs: string[] = [];
 async function directory() {
-  const dir = await mkdtemp(join(tmpdir(), "wash-audit-test-"));
+  const dir = await mkdtemp(join(await realpath(tmpdir()), "wash-audit-test-"));
   dirs.push(dir);
+  return dir;
+}
+async function storageDirectory(skip: TestContext["skip"]) {
+  if (!["darwin", "linux"].includes(process.platform) || process.getuid?.() !== process.geteuid?.())
+    skip("requires verifiable POSIX ownership");
+  if (process.umask() & 0o700) skip("umask masks owner permissions required by private storage");
+  const dir = await directory();
+  // Skip only clean-fixture host refusals, not Git or publication failures.
+  await resolvePrivateDirectory(dir).catch((error: unknown) => {
+    if (
+      error instanceof Error &&
+      /^Wash private storage: (filesystem privacy could not be verified|ACL-free access could not be verified|unsafe directory or ancestor)$/.test(
+        error.message,
+      )
+    )
+      skip(error.message);
+    throw error;
+  });
   return dir;
 }
 afterEach(async () => {
@@ -59,22 +113,28 @@ afterEach(async () => {
 });
 
 describe("wash audit v1", () => {
-  it.each([plan, { ...plan, harness: "codex", cutKind: "turn" }] as const)(
-    "commits a schema-valid verified $harness audit",
-    async (p) => {
+  it.each(plans)("matches the $harness audit shape and exact approval digest", (p) => {
+    const audit = expectedAudit(p);
+    expect(approvalSha256(p)).toBe(audit.approval_sha256);
+    expect(validate(audit), JSON.stringify(validate.errors)).toBe(true);
+    expect(matchesSuccessAudit(audit, binding(p))).toBe(true);
+  });
+
+  for (const p of plans) {
+    it(`commits a schema-valid verified ${p.harness} audit`, async ({ skip }) => {
       const approved = binding(p);
-      const dir = await directory();
+      const dir = await storageDirectory(skip);
       const path = await commitSuccessAudit(dir, approved);
       const text = await readFile(path, "utf8");
       const audit = JSON.parse(text);
       expect(validate(audit), JSON.stringify(validate.errors)).toBe(true);
       expect(matchesSuccessAudit(audit, approved)).toBe(true);
-      expect(audit.message_sha256).toBe(createHash("sha256").update(p.message).digest("hex"));
+      expect(audit).toEqual(expectedAudit(p));
       expect(text).not.toContain("Keep both spaces");
       expect(text).not.toContain("Use the verified state.");
       expect((await readdir(dir)).some((name) => name.startsWith(".stage-"))).toBe(false);
-    },
-  );
+    });
+  }
 
   it("rejects changes to approval, identity, and verification before staging", async () => {
     const approved = binding();
@@ -93,7 +153,11 @@ describe("wash audit v1", () => {
       /does not match/,
     );
     expect(await readdir(dir)).toEqual([]);
-    const audit = JSON.parse(await readFile(await commitSuccessAudit(dir, approved), "utf8"));
+  });
+
+  it("refuses stale or failed audit shapes", () => {
+    const approved = binding();
+    const audit = expectedAudit(plan);
     for (const changes of [
       { source: { ...audit.source, revision: "new" } },
       { cut: { ...audit.cut, id: "changed" } },
@@ -117,15 +181,14 @@ describe("wash audit v1", () => {
       /not exact UTF-8/,
     );
     expect(await readdir(dir)).toEqual([]);
-    const path = await commitSuccessAudit(dir, approved);
-    expect(JSON.parse(await readFile(path, "utf8")).message_sha256).toBe(
-      createHash("sha256").update(wellFormed.message).digest("hex"),
-    );
+    expect(matchesSuccessAudit(expectedAudit(wellFormed), approved)).toBe(true);
   });
 
-  it("does not replace an existing file or leave staged success output after a failed commit", async () => {
+  it("does not replace an existing file or leave staged success output after a failed commit", async ({
+    skip,
+  }) => {
     const approved = binding();
-    const dir = await directory();
+    const dir = await storageDirectory(skip);
     const path = await commitSuccessAudit(dir, approved);
     const original = await readFile(path);
     await expect(commitSuccessAudit(dir, approved)).rejects.toMatchObject({ code: "EEXIST" });

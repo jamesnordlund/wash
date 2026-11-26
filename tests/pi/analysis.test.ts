@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { analyzePi, piAnalysisView, prefixAt } from "../../src/pi/analysis.js";
 import { detectSignals } from "../../src/analyzer/signals.js";
-import { previewPages } from "../../src/pi/command.js";
+import { layoutRows, previewPages } from "../../src/pi/command.js";
+import { legalCuts } from "../../src/pi/native-context.js";
 import type { PiEntry, PiSession, Snapshot } from "../../src/pi/session.js";
 import { generateTail } from "../../src/replacement-tail/index.js";
 import { cleanClause } from "../replacement-tail/helpers.js";
@@ -28,13 +29,17 @@ function sourceFixture(
       id: "a2",
       parentId: "a1",
       type: "message",
-      message: { role: "assistant", content: [{ type: "toolCall", id: "call-1" }] },
+      message: {
+        role: "assistant",
+        stopReason: "toolUse",
+        content: [{ type: "toolCall", id: "call-1", name: "read" }],
+      },
     },
     {
       id: "t1",
       parentId: "a2",
       type: "message",
-      message: { role: "toolResult", toolCallId: "call-1", ...tool },
+      message: { role: "toolResult", toolCallId: "call-1", toolName: "read", ...tool },
     },
     { id: "edit", parentId: "t1", type: "context_edit", targetId },
     {
@@ -100,9 +105,6 @@ function sourceFixture(
     sourceId: "fixture",
     revision: "fixture",
     leaf,
-    dir: "/fixture",
-    stage: "/stage",
-    async assertFresh() {},
   } satisfies Snapshot;
 }
 
@@ -114,7 +116,10 @@ describe("Pi analysis and review policy", () => {
     const view = piAnalysisView(snapshot);
     expect(view.legalCuts.map(({ id }) => id)).toEqual(["u1", "a1", "t1", "edit", "bad"]);
     expect(view.records[0]?.confirmationText).toBeUndefined();
-    expect(view.records[0]?.role).toBe("context");
+    expect(view.records[0]).toMatchObject({ role: "context", projectionGap: true });
+    expect(view.records[0]?.directText).toBeUndefined();
+    expect(view.records[3]).toMatchObject({ directText: "Error from fixture", toolFailed: false });
+    expect(view.records[2]).toMatchObject({ projectionGap: true });
     expect(JSON.stringify(view)).not.toContain("POST_INVOCATION");
     expect(prefixAt(snapshot, view, "a1").context.messages[0]?.content).toBe("Use the parser.");
     expect(() => prefixAt(snapshot, view, "a2")).toThrow(/not a legal/);
@@ -127,7 +132,8 @@ describe("Pi analysis and review policy", () => {
   ])("treats the projected replacement of %s as context, not evidence", async (id, index, text) => {
     const snapshot = sourceFixture(id, text);
     const view = piAnalysisView(snapshot);
-    expect(view.records[index]).toMatchObject({ role: "context", text });
+    expect(view.records[index]).toMatchObject({ role: "context", text, projectionGap: true });
+    expect(view.records[index]?.directText).toBeUndefined();
     expect(
       prefixAt(snapshot, view, "edit").context.messages.some(({ content }) => content === text),
     ).toBe(true);
@@ -209,10 +215,62 @@ describe("Pi analysis and review policy", () => {
     },
   );
 
-  it("paginates losslessly and refuses controls or clipped lines", () => {
-    const message = Array.from({ length: 17 }, (_, i) => `Line ${i}  two spaces.`).join("\n");
-    expect(previewPages(message, 80, 24).join("\n")).toBe(message);
-    expect(() => previewPages("hidden\u001b[2J", 80, 24)).toThrow(/safely display/);
-    expect(() => previewPages("long".repeat(100), 80, 24)).toThrow(/full Wash message/);
+  it.each([
+    ["result ID", 3, { toolCallId: "wrong" }],
+    ["tool name", 3, { toolName: "wrong" }],
+    ["missing result status", 3, { isError: undefined }],
+    ["errored call", 2, { stopReason: "error" }],
+    ["aborted call", 2, { stopReason: "aborted" }],
+  ])(
+    "rejects a non-native pair with %s in both raw and effective context",
+    (_kind, index, patch) => {
+      const snapshot = sourceFixture();
+      const branch = snapshot.source.getBranch("edit");
+      const bad = branch.map((entry, i) =>
+        i === index ? { ...entry, message: { ...entry.message!, ...patch } } : entry,
+      );
+      expect(legalCuts(bad).map(({ id }) => id)).toEqual(["u1", "a1"]);
+      const native = snapshot.source.buildSessionContext.bind(snapshot.source);
+      snapshot.source.buildSessionContext = () => {
+        const context = native();
+        return {
+          ...context,
+          messages: context.messages.map((m, i) => (i === index ? { ...m, ...patch } : m)),
+        };
+      };
+      expect(() => prefixAt(snapshot, { legalCuts: legalCuts(branch) }, "edit")).toThrow(
+        /incomplete tool pair/,
+      );
+      expect(snapshot.source.getLeafId()).toBe(snapshot.leaf);
+    },
+  );
+
+  it("rejects reuse of a native call ID after a previously matched result", () => {
+    const branch = sourceFixture().source.getBranch("t1");
+    const call = { ...branch[2]!, id: "repeated-call", parentId: "t1" };
+    const result = { ...branch[3]!, id: "repeated-result", parentId: call.id };
+    expect(legalCuts([...branch, call, result]).map(({ id }) => id)).toEqual(["u1", "a1", "t1"]);
+  });
+
+  it("wraps across pages without splitting graphemes or losing source ranges", () => {
+    const segmenter = new Intl.Segmenter();
+    const width = (text: string) =>
+      [...segmenter.segment(text)].reduce(
+        (cells, { segment }) => cells + (segment === "水" ? 2 : 1),
+        0,
+      );
+    const viewport = { columns: 80, rows: 24 };
+    const text = `"${"a".repeat(271)}"\n"${"é水".repeat(400)}  "\n""`;
+    const rows = layoutRows(text, 80, width, " ↩");
+    const pages = previewPages(text, viewport, width);
+    expect(pages.length).toBeGreaterThan(1);
+    expect(pages[0]?.at(-1)).toMatch(/ ↩$/);
+    expect(pages.flat()).toEqual(rows.map((row) => row.text));
+    expect(rows.every((row) => width(row.text) <= 80)).toBe(true);
+    const restored = rows.map((row) => text.slice(row.start, row.end) + (row.softWrap ? "" : "\n"));
+    expect(restored.join("").slice(0, -1)).toBe(text);
+    expect(rows.some((row) => row.text.startsWith("\u0301"))).toBe(false);
+    expect(() => previewPages("hidden\u001b[2J", viewport, width)).toThrow(/safely display/);
+    expect(() => previewPages(text, { ...viewport, rows: 20 }, width)).toThrow(/Expand/);
   });
 });

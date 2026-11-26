@@ -30,8 +30,8 @@
           },
           "unsupportedClaims": { "type": "integer", "minimum": 0 },
           "totalClaims": { "type": "integer", "minimum": 0 },
-          "humanChangedBoundary": { "type": "boolean" },
-          "humanChangedTail": { "type": "boolean" },
+          "humanChangedBoundary": { "type": ["boolean", "null"] },
+          "humanChangedTail": { "type": ["boolean", "null"] },
           "resumeSucceeded": { "type": ["boolean", "null"] },
           "latencyMs": { "type": "number", "minimum": 0 },
           "costUsd": { "type": "number", "minimum": 0 }
@@ -68,9 +68,9 @@
         "meanEarlyErrorTurns": { "$ref": "#/$defs/nonnegativeNumber" },
         "meanLateErrorTurns": { "$ref": "#/$defs/nonnegativeNumber" },
         "asymmetricBoundaryLoss": { "$ref": "#/$defs/nonnegativeNumber" },
-        "unsupportedFactRate": { "$ref": "#/$defs/fraction" },
-        "boundaryChangeRate": { "$ref": "#/$defs/fraction" },
-        "tailChangeRate": { "$ref": "#/$defs/fraction" },
+        "unsupportedFactRate": { "$ref": "#/$defs/nullableFraction" },
+        "boundaryChangeRate": { "$ref": "#/$defs/nullableFraction" },
+        "tailChangeRate": { "$ref": "#/$defs/nullableFraction" },
         "realResumeSuccessRate": { "$ref": "#/$defs/nullableFraction" },
         "meanLatencyMs": { "$ref": "#/$defs/nullableNonnegativeNumber" },
         "meanCostUsd": { "$ref": "#/$defs/nullableNonnegativeNumber" }

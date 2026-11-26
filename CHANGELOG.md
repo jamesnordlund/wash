@@ -9,12 +9,20 @@ This project is experimental pre-alpha software. The format is loosely based on
 
 ### Added
 
-- Native Pi 1.6.0 `/wash`: review an automatic cut and exact correction, then
-  verify and audit a new clone for ordinary `pi --session <id>` resume. The
-  checkout package was exercised on macOS; no new Claude dependency.
-- Optional Codex 0.172.0 `$wash-handoff:wash-handoff` skill for a user-reviewed
-  continuation draft. It does not create or resume a clone. Full Codex wash
-  remains blocked on independent saved-context verification and approval proof.
+- Pi `/wash` on Pi 1.6.0/macOS offers offline cut browsing and a full multiline correction editor and an explicit **Show correction for manual copy** view for the active saved branch. It does not call a provider, write a clone or audit, or issue a resume command. Publication is disabled: Pi can render saved fields before Wash can establish a safe review surface.
+- Optional Codex 0.172.0 `$wash-handoff:wash-handoff` skill for a user-reviewed continuation draft. It does not create or resume a clone. Full Codex wash remains blocked on independent saved-context verification and approval proof.
+
+### Changed
+
+- Claude Code 2.1.332 `/wash` is read-only preview for explicitly selected saved plain-text turns. It cannot approve, publish, read back actual native context, or return a resume command.
+- Both previews leave Git status unknown because an OS-confined Git query is not available. Pi keeps the advisory separate, renders review text outside program-status metadata, and keeps the draft in memory without an external-editor shortcut.
+- Claude skill installation and interrupted-install recovery require local macOS APFS. Claude bundle, install, and verification commands preserve the Pi build; `npm run clean` removes all build outputs.
+- Forced Claude skill upgrades retain new installer backups under `.claude/.wash-install/`, outside skill discovery. Historical copies, including `wash.backup-*` under `skills/`, require manual review.
+
+### Removed
+
+- Automatic suggestions and the legacy Claude stdin publication route from the distributed workflow. Suggestions remain development-only pending held-out evidence.
+- New project-local wash artifacts, redundant persistent source backups, and `.gitignore` edits. Historical artifacts, fixtures, and previously installed skill copies are not migrated.
 
 ## [0.1.2] — 2026-08-09
 
