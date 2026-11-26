@@ -1,0 +1,11 @@
+{
+  "name": "wash-local",
+  "plugins": [
+    {
+      "name": "wash-handoff",
+      "source": { "source": "local", "path": "./wash-handoff" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Developer Tools"
+    }
+  ]
+}

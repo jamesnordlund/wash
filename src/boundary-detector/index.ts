@@ -2,7 +2,8 @@ import type { WashOptions } from "../core/index.js";
 import { WashAbort } from "../core/index.js";
 import type { ParsedTranscript } from "../transcript-model/index.js";
 import { turnToRecordBoundary } from "../transcript-model/index.js";
-import type { AnalyzerProposal, BoundaryCandidate } from "../analyzer/index.js";
+import type { AnalysisView, AnalyzerProposal, BoundaryCandidate } from "../analyzer/index.js";
+import { claudeAnalysisView } from "../analyzer/analysis-view.js";
 import type { AlternativeBoundary, BoundaryDecision, DetectDeps } from "./types.js";
 import { earlierLegal, laterLegal, legalCutPoints, snapPreserve } from "./candidates.js";
 import { calibrateConfidence } from "./calibration.js";
@@ -21,14 +22,13 @@ export {
 } from "./calibration.js";
 export type { CalibrationInput, CalibrationResult } from "./calibration.js";
 
-function summaryAt(t: ParsedTranscript, index: number): string {
-  if (index < 0 || index >= t.records.length) return "start of transcript";
-  const rec = t.records[index];
-  return rec ? `record ${index} (${rec.type})` : "start of transcript";
+function summaryAt(view: AnalysisView, index: number): string {
+  const rec = view.records[index];
+  return rec ? `record ${index} (${rec.label ?? rec.role})` : "start of transcript";
 }
 
-export function calculateBoundaryImpact(
-  transcript: ParsedTranscript,
+function calculateBoundaryImpact(
+  transcript: AnalysisView,
   removeFrom: number,
 ): BoundaryDecision["impact"] {
   const effectiveEnd = transcript.washInvocationIndex ?? transcript.records.length;
@@ -36,8 +36,8 @@ export function calculateBoundaryImpact(
   const removedRecords = transcript.records.slice(removeFrom, effectiveEnd);
   const effectiveTurns = transcript.logicalTurns.filter((turn) => turn.startIndex < effectiveEnd);
   const removedLogicalTurns = effectiveTurns.filter((turn) => turn.endIndex >= removeFrom).length;
-  const isExternalUser = (record: ParsedTranscript["records"][number]): boolean =>
-    record.type === "user" && record.isMessage && record.toolResultIds.length === 0;
+  const isExternalUser = (record: AnalysisView["records"][number]): boolean =>
+    record.role === "user";
   const totalUserTurns = effectiveRecords.filter(isExternalUser).length;
   const removedUserTurns = removedRecords.filter(isExternalUser).length;
   const totalEstimatedTokens = Math.ceil(
@@ -62,14 +62,18 @@ export function calculateBoundaryImpact(
 export function selectReviewedBoundary(
   decision: BoundaryDecision,
   boundaryId: string,
-  transcript: ParsedTranscript,
+  source: AnalysisView | ParsedTranscript,
 ): BoundaryDecision {
   if (boundaryId === "default") return decision;
+  const transcript = "legalCuts" in source ? source : claudeAnalysisView(source);
   const alternative = decision.alternatives.find(
     (candidate) => candidate.boundary_id === boundaryId,
   );
   if (!alternative) throw new Error(`unknown review boundary: ${boundaryId}`);
   const preserve = alternative.preserve_through_index;
+  if (!legalCutPoints(transcript).includes(preserve)) {
+    throw new WashAbort("no-clone-possible", "reviewed boundary is not a legal cut point");
+  }
   const removeFrom = preserve + 1;
   const effectiveEnd = transcript.washInvocationIndex ?? transcript.records.length;
   const impact = calculateBoundaryImpact(transcript, removeFrom);
@@ -103,7 +107,7 @@ export function selectReviewedBoundary(
  * earliest boundary candidate; when there is no signal, the onset is the last
  * record so the fallback preserves the most and cuts only the trailing exchange.
  */
-function contaminationOnset(proposal: AnalyzerProposal, t: ParsedTranscript): number {
+function contaminationOnset(proposal: AnalyzerProposal, t: AnalysisView): number {
   if (proposal.boundaryCandidates.length === 0) {
     return t.records.length; // fallback: preserve most
   }
@@ -123,23 +127,32 @@ export function detectBoundary(
   options: WashOptions,
   deps: DetectDeps,
 ): BoundaryDecision {
+  return scoreBoundary(
+    proposal,
+    claudeAnalysisView(transcript),
+    {
+      hints: options.hints,
+      strategy: options.strategy,
+      explicitIndex:
+        options.turn === null ? undefined : turnToRecordBoundary(transcript, options.turn),
+    },
+    deps,
+  );
+}
+
+export function scoreBoundary(
+  proposal: AnalyzerProposal,
+  transcript: AnalysisView,
+  options: Pick<WashOptions, "hints" | "strategy"> & { explicitIndex?: number },
+  deps: DetectDeps,
+): BoundaryDecision {
   const points = legalCutPoints(transcript);
   const analyzedOnset = contaminationOnset(proposal, transcript);
   const hintResolution = resolveHintConstraints(transcript, options.hints, analyzedOnset);
-  const onset = options.turn === null ? hintResolution.onset : analyzedOnset;
-
-  // --turn N is an explicit override; resolve then snap.
-  let idealPreserve: number;
-  let strategy: BoundaryDecision["strategy"];
-  if (options.turn !== null) {
-    idealPreserve = turnToRecordBoundary(transcript, options.turn);
-    strategy = "explicit";
-  } else {
-    idealPreserve = onset - 1;
-    strategy = hasHint(options) ? "hinted" : "auto";
-  }
-
-  const snapped = snapPreserve(transcript, idealPreserve);
+  const explicit = options.explicitIndex !== undefined;
+  const onset = explicit ? analyzedOnset : hintResolution.onset;
+  const strategy = explicit ? "explicit" : hasHint(options.hints) ? "hinted" : "auto";
+  const snapped = snapPreserve(points, options.explicitIndex ?? onset - 1);
   let defaultIndex = snapped.index;
 
   // No legal cut at or before the ideal preserve index (e.g. the /wash
@@ -232,7 +245,7 @@ export function detectBoundary(
   // heuristic path (agreement undefined).
   if (proposal.agreement !== undefined) {
     for (const alt of proposal.boundaryCandidates.slice(1)) {
-      const reviewed = snapPreserve(transcript, alt.idealIndex - 1).index;
+      const reviewed = snapPreserve(points, alt.idealIndex - 1).index;
       if (reviewed < 0) continue;
       alternatives.push({
         boundary_id: `disagreement-onset-${alt.idealIndex}`,
@@ -310,27 +323,11 @@ interface HintResolution {
   reasons: string[];
 }
 
-function transcriptText(record: ParsedTranscript["records"][number]): string {
-  const parsed = record.parsed;
-  if (parsed === null || typeof parsed !== "object") return "";
-  const message = (parsed as { message?: unknown }).message;
-  const value =
-    message && typeof message === "object"
-      ? (message as { content?: unknown }).content
-      : (parsed as { content?: unknown }).content;
-  if (typeof value === "string") return value;
-  if (!Array.isArray(value)) return "";
-  return value
-    .map((block) => {
-      if (block === null || typeof block !== "object") return "";
-      const b = block as { text?: unknown; content?: unknown };
-      if (typeof b.text === "string") return b.text;
-      return typeof b.content === "string" ? b.content : "";
-    })
-    .join("\n");
+function transcriptText(record: AnalysisView["records"][number]): string {
+  return record.boundaryText ?? record.text;
 }
 
-function logicalTurnPosition(transcript: ParsedTranscript, recordIndex: number): number {
+function logicalTurnPosition(transcript: AnalysisView, recordIndex: number): number {
   const containing = transcript.logicalTurns.find(
     (turn) => recordIndex >= turn.startIndex && recordIndex <= turn.endIndex,
   );
@@ -348,11 +345,7 @@ function hintTokens(text: string): Set<string> {
   );
 }
 
-function semanticMatch(
-  transcript: ParsedTranscript,
-  text: string,
-  preferLast: boolean,
-): number | null {
+function semanticMatch(transcript: AnalysisView, text: string, preferLast: boolean): number | null {
   const wanted = hintTokens(text);
   let best: { index: number; score: number } | null = null;
   for (const record of transcript.records) {
@@ -371,7 +364,7 @@ function semanticMatch(
 
 /** Apply each typed hint as a deterministic boundary constraint after matching. */
 function resolveHintConstraints(
-  transcript: ParsedTranscript,
+  transcript: AnalysisView,
   hints: WashOptions["hints"],
   initialOnset: number,
 ): HintResolution {
@@ -415,8 +408,7 @@ function resolveHintConstraints(
   return { onset, matchedIndices, reasons };
 }
 
-function hasHint(options: WashOptions): boolean {
-  const h = options.hints;
+function hasHint(h: WashOptions["hints"]): boolean {
   return Boolean(h.free || h.since || h.before || h.after || h.keep || h.avoid);
 }
 

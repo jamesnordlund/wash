@@ -1,0 +1,21 @@
+{
+  "name": "wash-pi",
+  "version": "0.1.2",
+  "private": true,
+  "type": "module",
+  "description": "Wash for Pi: review and verify a corrected session clone",
+  "keywords": [
+    "pi-package"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "pi": {
+    "extensions": [
+      "./extension.ts"
+    ]
+  }
+}

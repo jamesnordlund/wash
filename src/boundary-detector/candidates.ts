@@ -1,13 +1,12 @@
-import type { ParsedTranscript } from "../transcript-model/index.js";
-import { isLegalCutPoint, nearestLegalCutBefore } from "../transcript-model/index.js";
+import type { AnalysisView } from "../analyzer/index.js";
 
-/** All legal preserve boundaries in ascending order. */
-export function legalCutPoints(t: ParsedTranscript): number[] {
-  const points: number[] = [];
-  for (let k = 0; k < t.records.length; k++) {
-    if (isLegalCutPoint(t, k)) points.push(k);
-  }
-  return points;
+/** All legal preserve boundaries in ascending order, excluding invocation activity. */
+export function legalCutPoints(view: AnalysisView): number[] {
+  const end = Math.min(view.washInvocationIndex ?? view.records.length, view.records.length);
+  return view.legalCuts
+    .map(({ index }) => index)
+    .filter((index) => Number.isInteger(index) && index >= 0 && index < end)
+    .sort((a, b) => a - b);
 }
 
 /**
@@ -16,12 +15,13 @@ export function legalCutPoints(t: ParsedTranscript): number[] {
  * `onset`, so we preserve no more than `onset - 1` (never retain contamination).
  */
 export function snapPreserve(
-  t: ParsedTranscript,
+  points: readonly number[],
   idealPreserve: number,
 ): { index: number; from: number } {
-  const from = idealPreserve;
-  const index = nearestLegalCutBefore(t, idealPreserve);
-  return { index, from };
+  return {
+    index: points.filter((point) => point <= idealPreserve).at(-1) ?? -1,
+    from: idealPreserve,
+  };
 }
 
 /**

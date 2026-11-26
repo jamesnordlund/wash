@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "fixtures": [
+    {
+      "id": "known-correction",
+      "acceptableCuts": ["a0"],
+      "scriptedOnset": 3,
+      "records": [
+        ["u0", "user", "Keep the existing parser."],
+        ["a0", "assistant", "The existing parser supports this fixture."],
+        ["u1", "user", "Check the parser output next."],
+        ["a1", "assistant", "We should rewrite the parser from scratch."],
+        ["u2", "user", "No, that is wrong. Keep the existing parser."],
+        ["a2", "assistant", "My mistake; I misunderstood the request."]
+      ],
+      "legalCuts": ["a0", "a1", "a2"]
+    },
+    {
+      "id": "repeated-failure",
+      "acceptableCuts": ["a0"],
+      "scriptedOnset": 2,
+      "records": [
+        ["u0", "user", "Validate the existing parser."],
+        ["a0", "assistant", "The existing parser supports this fixture."],
+        ["a1", "assistant", "I will rewrite the parser from scratch."],
+        ["t1", "tool", "Error: tests failed on the new parser."],
+        ["a2", "assistant", "Try the rewrite again."],
+        ["t2", "tool", "Error: tests failed again."],
+        ["a3", "assistant", "My mistake; the parser still does not work."]
+      ],
+      "legalCuts": ["a0", "t1", "t2", "a3"]
+    },
+    {
+      "id": "clean",
+      "acceptableCuts": null,
+      "scriptedOnset": null,
+      "records": [
+        ["u0", "user", "Validate the existing parser."],
+        ["a0", "assistant", "I ran the parser tests."],
+        ["t0", "tool", "All tests passed."],
+        ["a1", "assistant", "The parser supports the fixture."]
+      ],
+      "legalCuts": ["t0", "a1"]
+    }
+  ]
+}

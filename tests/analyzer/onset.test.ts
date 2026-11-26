@@ -9,6 +9,7 @@ import {
   type Signal,
 } from "../../src/analyzer/signals.js";
 import { HeuristicBackend } from "../../src/analyzer/heuristic.js";
+import { claudeAnalysisRecords } from "../../src/analyzer/analysis-view.js";
 import { parseJsonl } from "../../src/jsonl-parser/index.js";
 import type { AnalyzerInput } from "../../src/analyzer/index.js";
 import { loadFixture, silentLogger } from "../fixtures/load.js";
@@ -173,7 +174,11 @@ describe("HeuristicBackend — density-changepoint onset placement", () => {
     const input = inputFor("recovered-early-blip.jsonl");
     // The early user-correction is below the prefix cutoff and uncorroborated;
     // every legal cut above it has an empty suffix => no changepoint.
-    expect(detectSignals(input.transcript).some((s) => s.kind === "user-correction")).toBe(true);
+    expect(
+      detectSignals(claudeAnalysisRecords(input.transcript)).some(
+        (s) => s.kind === "user-correction",
+      ),
+    ).toBe(true);
     const proposal = await new HeuristicBackend().analyze(input);
     expect(proposal.boundaryCandidates).toEqual([]);
   });

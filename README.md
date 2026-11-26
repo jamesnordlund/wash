@@ -1,6 +1,6 @@
 # wash-session (`/wash`)
 
-Prefix-preserving Claude Code session surgery.
+Prefix-preserving session surgery for Claude Code, with a Pi 1.6.0 integration under release review.
 
 > [!WARNING]
 > **Experimental pre-alpha software for author-operated testing.** This project
@@ -54,9 +54,9 @@ The best one-line description:
 
 ---
 
-## Install the `/wash` skill
+## Install the Claude Code `/wash` skill
 
-Wash is distributed as a Claude Code skill, not as an npm package. Node **22+** and npm are build prerequisites; CI tests Node 22 and Node 24.
+The Claude Code edition is distributed as a skill, not as an npm package. Node **22+** and npm are build prerequisites; CI tests Node 22 and Node 24.
 
 From a trusted checkout:
 
@@ -89,7 +89,13 @@ For repository development, `npm run build` emits the internal helper at `dist/c
 
 ---
 
-## Usage
+## Pi and Codex
+
+Pi 1.6.0 has a separate native `/wash` package build for testing from a trusted checkout. See [Pi installation, review, and resume](docs/multi-harness.md). It does not require Claude to analyze a session.
+
+Codex has a [manual handoff skill](docs/multi-harness.md#manual-codex-handoff). It drafts a correction you can review and paste into a fresh chat. Codex clone publication is still unavailable.
+
+## Claude Code usage
 
 `/wash` is driven through the Claude Code skill at `.claude/skills/wash/SKILL.md`, which maps arguments onto its bundled helper. Direct `node dist/cli/bin.js` calls below are development/debugging equivalents, not a separately distributed CLI.
 

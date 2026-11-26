@@ -1,4 +1,4 @@
-import type { ParsedTranscript, TranscriptRecord } from "../transcript-model/index.js";
+import type { AnalysisRecord } from "./analysis-view.js";
 
 export type SignalWeight = "high" | "medium" | "low";
 
@@ -27,42 +27,6 @@ export const STRONG_EARLY_SUPPORT = 2;
 const STRONG_RESET_RE =
   /\b(start over|this is all wrong|scrap (this|that|it)|from scratch|delete everything)\b/i;
 
-/** Extract human-readable text from a record's message, regardless of shape. */
-export function recordText(rec: TranscriptRecord): string {
-  const parsed = rec.parsed;
-  if (parsed === null || typeof parsed !== "object") {
-    return "";
-  }
-  const message = (parsed as { message?: unknown }).message;
-  if (message === null || typeof message !== "object") {
-    // system/meta records may carry a top-level content string.
-    const content = (parsed as { content?: unknown }).content;
-    return typeof content === "string" ? content : "";
-  }
-  const content = (message as { content?: unknown }).content;
-  if (typeof content === "string") {
-    return content;
-  }
-  if (Array.isArray(content)) {
-    const parts: string[] = [];
-    for (const block of content) {
-      if (block === null || typeof block !== "object") continue;
-      const b = block as {
-        type?: unknown;
-        text?: unknown;
-        content?: unknown;
-      };
-      if (b.type === "text" && typeof b.text === "string") {
-        parts.push(b.text);
-      } else if (b.type === "tool_result" && typeof b.content === "string") {
-        parts.push(b.content);
-      }
-    }
-    return parts.join("\n");
-  }
-  return "";
-}
-
 const CORRECTION_RE =
   /\b(no,|that'?s wrong|not what|undo|revert|stop|actually|you misunderstood)\b/i;
 const REDESIGN_RE =
@@ -70,16 +34,16 @@ const REDESIGN_RE =
 const APOLOGY_RE = /\b(apolog|my mistake|let me reconsider|that was wrong)\b/i;
 const ERROR_RE = /\b(error|fail(ed|ure|s)?|not found|exception|cannot)\b/i;
 
-function firstAssistantWorkIndex(t: ParsedTranscript): number {
-  const first = t.records.find((r) => r.type === "assistant");
-  return first ? first.index : Number.POSITIVE_INFINITY;
+// Preserve Claude's legacy signal scoring on tool results stored in user envelopes.
+function isUserSignal(record: AnalysisRecord): boolean {
+  return record.role === "user" || record.legacyUserEnvelope === "message";
 }
 
 /** The assistant record nearest before `index`, if any. */
-function precedingAssistant(t: ParsedTranscript, index: number): number | null {
+function precedingAssistant(records: readonly AnalysisRecord[], index: number): number | null {
   for (let i = index - 1; i >= 0; i--) {
-    const record = t.records[i];
-    if (record?.type === "assistant") return record.index;
+    const record = records[i];
+    if (record?.role === "assistant") return record.index;
   }
   return null;
 }
@@ -89,38 +53,37 @@ function precedingAssistant(t: ParsedTranscript, index: number): number | null {
  * Each signal anchors at the record where the contamination onset appears; the
  * boundary detector snaps to the latest legal cut *before* that onset.
  */
-export function detectSignals(t: ParsedTranscript): Signal[] {
+export function detectSignals(records: readonly AnalysisRecord[]): Signal[] {
   const signals: Signal[] = [];
-  const assistantWork = firstAssistantWorkIndex(t);
+  const assistantWork =
+    records.find((r) => r.role === "assistant")?.index ?? Number.POSITIVE_INFINITY;
 
   // First user correction after assistant work (high). The contamination onset
   // is the assistant work being corrected — the assistant record immediately
   // before the correction — so the prefix keeps the user's original request.
-  for (const rec of t.records) {
-    if (rec.type !== "user" || !rec.isMessage) continue;
-    if (rec.index <= assistantWork) continue;
-    const text = recordText(rec);
-    if (CORRECTION_RE.test(text)) {
-      const onset = precedingAssistant(t, rec.index) ?? rec.index;
+  for (const rec of records) {
+    if (!isUserSignal(rec) || rec.index <= assistantWork) continue;
+    if (CORRECTION_RE.test(rec.text)) {
+      const onset = precedingAssistant(records, rec.index) ?? rec.index;
       signals.push({
         recordIndex: onset,
         kind: "user-correction",
         weight: "high",
         detail: "User correction after assistant work",
-        strongReset: STRONG_RESET_RE.test(text),
+        strongReset: STRONG_RESET_RE.test(rec.text),
       });
       break;
     }
   }
 
-  // Repeated failed loop: >= 2 tool_result records with error text (high).
+  // Repeated failed loop: >= 2 tool results with a native failure or error text.
   // Onset is the assistant record that began the loop (before the first error).
-  const errorResults = t.records.filter(
-    (r) => r.type === "user" && r.toolResultIds.length > 0 && ERROR_RE.test(recordText(r)),
+  const errorResults = records.filter(
+    (r) => r.role === "tool" && (r.toolFailed || ERROR_RE.test(r.text)),
   );
   if (errorResults.length >= 2) {
     const firstError = errorResults[0]!;
-    const onset = precedingAssistant(t, firstError.index) ?? firstError.index;
+    const onset = precedingAssistant(records, firstError.index) ?? firstError.index;
     signals.push({
       recordIndex: onset,
       kind: "repeated-failed-loop",
@@ -130,14 +93,11 @@ export function detectSignals(t: ParsedTranscript): Signal[] {
   }
 
   // Unrequested redesign/pivot in assistant text (medium).
-  for (const rec of t.records) {
-    if (rec.type !== "assistant") continue;
-    const text = recordText(rec);
-    if (REDESIGN_RE.test(text)) {
-      const priorUser = t.records.find(
-        (r) => r.index < rec.index && r.type === "user" && r.isMessage,
-      );
-      const requested = priorUser && REDESIGN_RE.test(recordText(priorUser));
+  for (const rec of records) {
+    if (rec.role !== "assistant") continue;
+    if (REDESIGN_RE.test(rec.text)) {
+      const priorUser = records.find((r) => r.index < rec.index && isUserSignal(r));
+      const requested = priorUser && REDESIGN_RE.test(priorUser.text);
       if (!requested) {
         signals.push({
           recordIndex: rec.index,
@@ -151,9 +111,9 @@ export function detectSignals(t: ParsedTranscript): Signal[] {
   }
 
   // Apology / self-reversal (medium).
-  for (const rec of t.records) {
-    if (rec.type !== "assistant") continue;
-    if (APOLOGY_RE.test(recordText(rec))) {
+  for (const rec of records) {
+    if (rec.role !== "assistant") continue;
+    if (APOLOGY_RE.test(rec.text)) {
       signals.push({
         recordIndex: rec.index,
         kind: "apology",

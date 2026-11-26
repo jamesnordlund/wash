@@ -1,0 +1,6 @@
+{
+  "name": "wash-handoff",
+  "version": "0.1.0",
+  "description": "Draft a reviewed correction to paste into a fresh Codex chat. Does not create a clone.",
+  "skills": "./skills/"
+}

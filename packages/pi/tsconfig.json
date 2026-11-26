@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "../../src",
+    "outDir": "../../build/pi/runtime",
+    "declaration": false,
+    "sourceMap": false,
+    "noUncheckedIndexedAccess": true
+  },
+  "include": ["../../src/pi/**/*.ts"]
+}

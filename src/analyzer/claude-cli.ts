@@ -12,7 +12,8 @@ import type {
   ClassifiedItem,
 } from "./types.js";
 import { HeuristicBackend } from "./heuristic.js";
-import { detectSignals, recordText } from "./signals.js";
+import { detectSignals } from "./signals.js";
+import { claudeAnalysisRecords, recordText } from "./analysis-view.js";
 import {
   DEFAULT_SAMPLES,
   MAX_SAMPLES,
@@ -598,7 +599,7 @@ function evenlyChoose<T>(items: T[], limit: number): T[] {
 /** Every selected window receives a bounded summary; late windows cannot be starved. */
 function buildCoarseOverview(input: AnalyzerInput): string {
   const allWindows = coarseScan(input);
-  const signals = detectSignals(input.transcript);
+  const signals = detectSignals(claudeAnalysisRecords(input.transcript));
   const important = new Set<number>();
   for (const signal of signals) {
     const wi = allWindows.findIndex(

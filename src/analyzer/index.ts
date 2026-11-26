@@ -9,7 +9,8 @@ export type {
 } from "./types.js";
 export { selectBackend } from "./select.js";
 export { MockBackend } from "./mock.js";
-export { HeuristicBackend } from "./heuristic.js";
+export { analyzeHeuristically, HeuristicBackend } from "./heuristic.js";
+export type { AnalysisRecord, AnalysisView } from "./analysis-view.js";
 export {
   DEFAULT_SAMPLES,
   MAX_SAMPLES,

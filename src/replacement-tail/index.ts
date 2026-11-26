@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { redactSecrets, WashAbort, type WashMode, type Hints } from "../core/index.js";
-import type { AnalyzerProposal } from "../analyzer/index.js";
+import type { AnalysisRecord, AnalysisView, AnalyzerProposal } from "../analyzer/index.js";
+import { claudeAnalysisRecords } from "../analyzer/analysis-view.js";
 import type { ReconciliationClause } from "../disk-reconciliation/index.js";
-import type { ParsedTranscript, TranscriptRecord } from "../transcript-model/index.js";
+import type { ParsedTranscript } from "../transcript-model/index.js";
 import { redactTailText } from "./redact.js";
 import { renderDraft, supportedDirection, type TailDraft } from "./templates.js";
 import { lintForbiddenPhrases, lintTruthfulPhrasing } from "./lints.js";
@@ -38,7 +39,7 @@ export interface TailClaimEdit {
 
 export interface TailDeps {
   tokenCap: number;
-  transcript?: ParsedTranscript;
+  transcript?: ParsedTranscript | AnalysisView;
   hints?: Hints;
 }
 
@@ -54,25 +55,10 @@ function cleanItem(text: string): string {
   return redactTailText(text.replace(/[\r\u2028\u2029]/g, "\n"));
 }
 
-function confirmsDirection(record: TranscriptRecord, direction: string): boolean {
-  if (
-    record.type !== "user" ||
-    record.isMeta ||
-    record.isSidechain ||
-    record.isCompaction ||
-    record.isSlashCommandActivity ||
-    record.toolResultIds.length
-  )
+function confirmsDirection(record: AnalysisRecord, direction: string): boolean {
+  const text = record.confirmationText;
+  if (record.role !== "user" || text === undefined || /[\r\n\u2028\u2029]/.test(text.trim()))
     return false;
-  const message = (record.parsed as { message?: { role?: unknown; content?: unknown } } | null)
-    ?.message;
-  if (message?.role !== "user") return false;
-  const { content } = message;
-  const text =
-    Array.isArray(content) && content.length === 1 && content[0]?.type === "text"
-      ? content[0].text
-      : content;
-  if (typeof text !== "string" || /[\r\n\u2028\u2029]/.test(text.trim())) return false;
 
   // Require a whole, explicit confirmation. Truncated excerpts and test
   // summaries cannot establish endorsement of an implementation direction.
@@ -91,15 +77,14 @@ function confirmsDirection(record: TranscriptRecord, direction: string): boolean
 function transcriptClaims(
   kind: TailClaimKind,
   items: { text: string; recordIndices: number[] }[],
-  transcript: ParsedTranscript | undefined,
+  records: readonly AnalysisRecord[],
 ): EvidenceBackedClaim[] {
-  if (!transcript) return [];
   const byText = new Map<string, Map<number, string>>();
   for (const item of items) {
     const clean = cleanItem(item.text);
     if (!safeItem(clean) || !item.recordIndices.length) continue;
     const sources = item.recordIndices.flatMap((index) => {
-      const record = transcript.records[index];
+      const record = records[index];
       return record ? [{ index, record }] : [];
     });
     if (sources.length !== item.recordIndices.length) continue;
@@ -107,7 +92,7 @@ function transcriptClaims(
     const evidence = byText.get(clean) ?? new Map<number, string>();
     for (const { index, record } of sources) {
       if (kind === "canonical-direction" && !confirmsDirection(record, clean)) continue;
-      if (!evidence.has(index)) evidence.set(index, hashText(record.raw));
+      if (!evidence.has(index)) evidence.set(index, record.evidenceSha256);
     }
     if (evidence.size > 0) byText.set(clean, evidence);
   }
@@ -198,6 +183,12 @@ export function generateTail(
   mode: WashMode,
   deps: TailDeps,
 ): GeneratedTail {
+  const source = deps.transcript;
+  const records = source
+    ? "legalCuts" in source
+      ? source.records
+      : claudeAnalysisRecords(source)
+    : [];
   const resolution = proposal.resolutionEvidence;
   const directions =
     mode !== "open" && resolution.resolved
@@ -207,7 +198,7 @@ export function generateTail(
             text,
             recordIndices: resolution.recordIndices ?? [],
           })),
-          deps.transcript,
+          records,
         )
       : [];
   const sections: TailDraft["sections"] = [
@@ -221,7 +212,7 @@ export function generateTail(
     const claims = transcriptClaims(
       kind,
       items.map(({ text, recordIndex }) => ({ text, recordIndices: [recordIndex] })),
-      deps.transcript,
+      records,
     );
     sections.push({ kind, claims });
   }

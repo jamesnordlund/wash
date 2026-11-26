@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wash-session.local/schemas/wash-audit.v1.schema.json",
+  "title": "Wash verified session audit v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "version",
+    "harness",
+    "source",
+    "cut",
+    "message_sha256",
+    "approval_sha256",
+    "active_claims",
+    "clone_id",
+    "verification"
+  ],
+  "properties": {
+    "kind": { "const": "wash-audit" },
+    "version": { "const": 1 },
+    "harness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version"],
+      "properties": {
+        "id": { "enum": ["pi", "codex"] },
+        "version": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "revision"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "revision": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "cut": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "kind": { "enum": ["entry", "turn"] }
+      }
+    },
+    "message_sha256": { "$ref": "#/$defs/digest" },
+    "approval_sha256": { "$ref": "#/$defs/digest" },
+    "active_claims": { "type": "array", "items": { "$ref": "#/$defs/claim" } },
+    "clone_id": { "$ref": "#/$defs/identifier" },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "result"],
+      "properties": {
+        "method": { "$ref": "#/$defs/identifier" },
+        "result": { "const": "verified" }
+      }
+    }
+  },
+  "if": { "properties": { "harness": { "properties": { "id": { "const": "pi" } } } } },
+  "then": { "properties": { "cut": { "properties": { "kind": { "const": "entry" } } } } },
+  "else": { "properties": { "cut": { "properties": { "kind": { "const": "turn" } } } } },
+  "$defs": {
+    "identifier": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,191}$" },
+    "digest": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "origin", "text_sha256", "evidence"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "kind": {
+          "enum": ["verified-fact", "failed-path", "canonical-direction", "user-constraint"]
+        },
+        "origin": { "enum": ["transcript", "reviewer", "user-hint"] },
+        "text_sha256": { "$ref": "#/$defs/digest" },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["snapshot_index", "source_record_sha256"],
+            "properties": {
+              "snapshot_index": { "type": "integer", "minimum": 0 },
+              "source_record_sha256": { "$ref": "#/$defs/digest" }
+            }
+          }
+        }
+      },
+      "if": { "properties": { "origin": { "const": "transcript" } } },
+      "then": { "properties": { "evidence": { "minItems": 1 } } },
+      "else": { "properties": { "evidence": { "maxItems": 0 } } }
+    }
+  }
+}
