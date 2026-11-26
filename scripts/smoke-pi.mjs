@@ -14,6 +14,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createServer } from "node:http";
+import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -275,15 +276,169 @@ try {
     await assert.rejects(publishCandidate(verified, dir), { code: "EEXIST" });
     assert.equal(await readFile(collision, "utf8"), "owned by another writer");
     await rm(collision);
-    m.appendMessage(user("LATE_FIXTURE_APPEND"));
-    await assert.rejects(snapshot.assertFresh(m), /source changed/);
   } finally {
     await rm(snapshot.stage, { recursive: true, force: true });
   }
-  success = true;
-  console.log(
-    "Pi installed cancellation, failed audit rollback, verified publication and resume, loopback analyzer, and collision checks: PASS",
+
+  // Check the complete preview at the built command's UI boundary. The PTY
+  // checks real presentation/interaction separately without reconstructing text
+  // from cursor movement and wrapped terminal rows.
+  const { runPiWash } = await import(pathToFileURL(join(bundle, "runtime/pi/command.js")));
+  async function commandReview({ directory, beforeApproval = () => {}, notices = [] }) {
+    const pages = [];
+    let approved = false;
+    await runPiWash(
+      `--entry ${cut}`,
+      {
+        mode: "tui",
+        hasUI: true,
+        cwd,
+        sessionManager: m,
+        isIdle: () => true,
+        ui: {
+          async select(title, choices) {
+            assert(!approved);
+            if (choices.includes("Keep claim")) return "Keep claim";
+            const page = /^Wash plan (\d+)\/(\d+)\n([\s\S]*)$/.exec(title);
+            assert(page, title);
+            pages.push(page[3]);
+            assert.equal(Number(page[1]), pages.length);
+            if (choices.includes("Continue preview")) {
+              assert(pages.length < Number(page[2]));
+              return "Continue preview";
+            }
+            assert.equal(pages.length, Number(page[2]));
+            assert(choices.includes("Approve exact plan and publish"));
+            approved = true;
+            await beforeApproval();
+            return "Approve exact plan and publish";
+          },
+          async input() {
+            assert.fail("unexpected review edit");
+          },
+          notify(text) {
+            notices.push(text);
+          },
+        },
+      },
+      {
+        open,
+        defaultSessions: join(agent, "sessions"),
+        audit: { directory, version: VERSION },
+        terminal: () => ({ columns: 110, rows: 24 }),
+      },
+      new AbortController().signal,
+    );
+    assert(approved);
+    const match = /^Source: (.+)\nRevision: (.+)\nLast retained Pi entry: (.+)\n\n([\s\S]+)$/.exec(
+      pages.join("\n"),
+    );
+    assert(match);
+    const [, sourceId, sourceRevision, cutId, message] = match;
+    return { sourceId, sourceRevision, cutId, message };
+  }
+
+  const commandAudits = join(agent, "command-audits");
+  const approvedPlan = await commandReview({ directory: commandAudits });
+  const commandAuditFiles = await readdir(commandAudits);
+  assert.equal(commandAuditFiles.length, 1);
+  const commandAudit = JSON.parse(
+    await readFile(join(commandAudits, commandAuditFiles[0]), "utf8"),
   );
+  assert(validate(commandAudit), JSON.stringify(validate.errors));
+  const commandListing = await SessionManager.list(cwd, dir);
+  assert.equal(commandListing.length, 4);
+  const commandClone = commandListing.find(({ id }) => id === commandAudit.clone_id);
+  assert(commandClone && commandClone.id !== cloneId && commandClone.id !== m.getSessionId());
+  const loadedCorrection = open(commandClone.path).buildSessionContext().messages.at(-1);
+  assert.equal(loadedCorrection.role, "user");
+  assert.equal(loadedCorrection.content, approvedPlan.message);
+  assert.equal(approvedPlan.sourceId, m.getSessionId());
+  assert.equal(approvedPlan.sourceRevision, createHash("sha256").update(original).digest("hex"));
+  assert.equal(approvedPlan.cutId, cut);
+  assert.equal(
+    commandAudit.approval_sha256,
+    approvalSha256({
+      ...approvedPlan,
+      harness: "pi",
+      cutKind: "entry",
+    }),
+  );
+  assert.deepEqual(await readFile(m.getSessionFile()), original);
+
+  const staleAudits = join(agent, "stale-audits");
+  const notices = [];
+  let externallyAppended;
+  await assert.rejects(
+    commandReview({
+      directory: staleAudits,
+      notices,
+      async beforeApproval() {
+        assert.deepEqual(await readFile(m.getSessionFile()), original);
+        m.appendMessage(user("LATE_FIXTURE_APPEND"));
+        externallyAppended = await readFile(m.getSessionFile());
+      },
+    }),
+    /source changed/,
+  );
+  assert(externallyAppended && !externallyAppended.equals(original));
+  assert.deepEqual(await readFile(m.getSessionFile()), externallyAppended);
+  assert.deepEqual(
+    (await SessionManager.list(cwd, dir)).map(({ id }) => id).sort(),
+    commandListing.map(({ id }) => id).sort(),
+  );
+  await assert.rejects(readdir(staleAudits), { code: "ENOENT" });
+  assert(!notices.some((text) => /Resume:|Verified clone/.test(text)));
+  assert(!(await readdir(root)).some((name) => name.startsWith(".wash-pi-")));
+
+  const extensionUrl = pathToFileURL(join(bundle, "extension.ts")).href;
+  const hook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (context.parentURL !== extensionUrl || specifier !== "@earendil-works/pi-coding-agent")
+        return nextResolve(specifier, context);
+      return {
+        shortCircuit: true,
+        url: `data:text/javascript,${encodeURIComponent(`
+          export const VERSION = "9.9.9";
+          export const getAgentDir = () => { throw Error("unexpected staging"); };
+          export const SessionManager = { open() { throw Error("unexpected loader"); } };
+        `)}`,
+      };
+    },
+  });
+  let registerExtension;
+  try {
+    ({ default: registerExtension } = await import(extensionUrl));
+  } finally {
+    hook.deregister();
+  }
+  let handler;
+  registerExtension({
+    on() {},
+    registerCommand(name, command) {
+      assert.equal(name, "wash");
+      handler = command.handler;
+    },
+  });
+  assert(handler);
+  const versionNotices = [];
+  await handler(
+    "",
+    new Proxy(
+      { ui: { notify: (...args) => versionNotices.push(args) } },
+      {
+        get(target, key) {
+          assert.equal(key, "ui", "unsupported host must not enter the Wash lifecycle");
+          return target.ui;
+        },
+      },
+    ),
+  );
+  assert.deepEqual(versionNotices, [["Wash requires Pi 1.6.0", "warning"]]);
+  success = true;
+  console.log("Pi installed lifecycle, loopback analyzer, rollback and resume: PASS");
+  console.log("Pi built command exact preview/audit and stale approval refusal: PASS");
+  console.log("Pi built extension unsupported version refusal (simulated host SDK): PASS");
 } finally {
   server.close();
   if (success) await rm(root, { recursive: true, force: true });

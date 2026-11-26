@@ -1,7 +1,7 @@
-# Limitations
+# Claude Code limitations
 
-Known limitations and behavioral caveats for `/wash` (`wash-session`). Read this
-before relying on the tool in a critical workflow.
+Known limitations for the Claude Code `/wash` skill and helper. For Pi's native
+extension and the optional Codex handoff, see the [multi-harness guide](multi-harness.md).
 
 ## Vendor-internal session schema may change
 

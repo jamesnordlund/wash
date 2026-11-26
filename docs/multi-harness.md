@@ -1,6 +1,6 @@
 # Wash for Pi and Codex
 
-Pi publication is implemented and under release review. Use disposable sessions first. The installed extension currently accepts **Pi 1.6.0** only; the exercised host is macOS. The Claude Code skill, options, resume instructions, and manifest v0.3 are unchanged.
+Pi has native `/wash`: it reviews, verifies, and publishes a corrected session clone you can resume. The extension is available from a trusted checkout and accepts **Pi 1.6.0** only. The installed Wash lifecycle was tested on macOS; see the [compatibility matrix](compatibility.md) for upstream platform evidence and what it does not cover. Codex currently has an optional manual handoff, not a clone workflow. Begin with disposable sessions.
 
 ## Build and install Pi from a trusted checkout
 
@@ -10,7 +10,7 @@ npm run bundle:pi
 pi install /absolute/path/to/Wash/build/pi
 ```
 
-Keep the built directory in place, or copy it to a durable path before installing. A local Pi package is loaded from its installed path; it isn't copied by `pi install`. The separate Claude bundle command cleans `build/`, so build Pi again if that command removed it. Wash is not published to a registry. Remove the extension with `pi remove /absolute/path/to/Wash/build/pi` using the same path you installed.
+Keep the built directory in place, or copy it to a durable path before installing. A local Pi package is loaded from its installed path; `pi install` does not copy it. `npm run verify` and the Claude bundle both clean `build/`, so run those first or install the Pi bundle from outside `build/`. Wash is not published to a registry. Remove the extension with `pi remove /absolute/path/to/Wash/build/pi`, using the same path you installed.
 
 ## Review and resume
 
@@ -23,7 +23,7 @@ Review the source, revision, last retained entry, and exact final message. You c
 
 Wash reopens the candidate privately with Pi's session loader and checks the retained branch and effective context (including compaction and context edits) plus the exact final user message. Unsupported or ambiguous cuts fail closed. When the verified clone and audit are committed, the command prints `pi --session <clone-id>`. For a source opened with a custom `--session-dir`, resume from the same workspace with that same session directory. Wash never switches or writes to your source session.
 
-Pi's JSON audit uses [`wash-audit` v1](../schemas/wash-audit.v1.schema.json), separate from Claude's v0.3 manifest. It lives under `wash-audits/` inside Pi's agent directory (`~/.pi/agent` by default) and contains the source and clone IDs, revision, cut, digests, and claim provenance—not the whole transcript or corrective message. The clone and the audit are separate filesystem operations: Wash withholds the resume instruction until both succeed and tries to remove its own clone on audit failure. A process or machine crash between those operations is not an atomic rollback. Never treat a candidate with no matching success audit as a completed wash. Publication also needs a filesystem that supports same-filesystem hard links.
+Pi's JSON audit uses [`wash-audit` v1](../schemas/wash-audit.v1.schema.json), separate from Claude's v0.3 manifest. It lives under `wash-audits/` inside Pi's agent directory (`~/.pi/agent` by default) and contains the source and clone IDs, revision, cut, digests, and claim provenance—not the whole transcript or corrective message. The clone and the audit are separate filesystem operations: Wash withholds the resume instruction until both succeed and tries to remove its own clone on audit failure. A process or machine crash between those operations is not an atomic rollback. Never treat a candidate with no matching success audit as a completed wash. Publication requires same-filesystem hard links. Keep the session and agent directories private; POSIX mode bits do not establish Windows ACL privacy.
 
 ## Verification and remaining limits
 
@@ -32,7 +32,7 @@ node scripts/smoke-pi.mjs /absolute/path/to/pi-coding-agent
 node scripts/evaluate-multi-harness.mjs
 ```
 
-The POSIX terminal smoke uses Pi 1.6.0, Python 3, a disposable agent directory, and a loopback provider. It tests cancellation, failed audit rollback, successful installed publication, and resume by ID with loader-level context and audit comparisons. The local evaluator covers clean, known-correction, and repeated-failure fixtures with a scripted classifier and the real offline heuristic, separately. This does not establish hosted model quality or cross-harness model parity.
+The smoke was run on arm64 macOS 26.7.3 with Node 24.11.1 and Pi 1.6.0. It uses Python 3, a disposable agent directory, and a loopback provider. The installed terminal checks cover cancellation, audit failure rollback, publication, and normal resume by ID. Separate built-bundle checks compare the complete review preview to the loaded correction and audit, refuse a stale approval, and exercise the version guard with a simulated mismatched SDK. The local evaluator covers clean, known-correction, and repeated-failure fixtures with a scripted classifier and the offline heuristic. Earlier synthetic tests of the configured Pi model passed 3/3 initial and 6/6 held-out cases without fallback for that configuration; these small sets do not establish broader model quality or parity.
 
 ## Manual Codex handoff
 
@@ -63,4 +63,4 @@ environment (`openai/gpt-6.2-sol`); that is not a general model-quality guarante
 
 ## Codex clone publication remains blocked
 
-A disposable Codex 0.171.0 clone resumed in the ordinary terminal and delivered the retained context and exact corrective user item to a loopback provider. That is integration evidence, not a per-candidate verifier. Wash has not established trusted source selection and human-only approval from the installed skill, independent loader verification through a supported interface, or the planned tool-free analyzer. No Codex publication command ships. If those gaps are closed, the approved visibility exception allows a candidate to appear in Codex listings only after human approval, but before Wash completes verification. Wash would withhold the resume instruction until verification and report unconfirmed archival on failure. It will not edit Codex's private rollout files.
+Disposable Codex 0.171.0 and 0.172.0 forks resumed in the ordinary terminal with the retained prefix and exact appended user correction at a loopback provider. But the supported readbacks tested on those builds omitted the correction. A passing fixture does not let Wash independently verify the effective context of each saved fork or bind that verification through handoff. Trusted source selection, human-only approval of the exact plan, and isolated automatic analysis are also unresolved. No full Codex `/wash` equivalent ships, and the manual skill is not a substitute. Wash does not edit Codex's private rollout files.

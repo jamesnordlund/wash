@@ -1,4 +1,14 @@
-# Claude Code compatibility
+# Harness compatibility
+
+| Harness     | Available from checkout                                                                                                | Direct Wash evidence                                                                                                                                    |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | [Verified `/wash` skill](../README.md#install-the-claude-code-wash-skill)                                              | Claude Code 2.1.220 real resume canary on macOS/Node 22; see the recognition policy below.                                                              |
+| Pi          | [Verified native `/wash` extension](multi-harness.md#build-and-install-pi-from-a-trusted-checkout); accepts 1.6.0 only | Installed cancel, audit rollback, and ordinary resume on Pi 1.6.0, arm64 macOS 26.7.3, Node 24.11.1. Linux and Windows Wash lifecycles were not tested. |
+| Codex       | [Manual handoff only](multi-harness.md#manual-codex-handoff); no verified clone workflow                               | Installed mention and manual paste path exercised on 0.172.0 via `codex exec`; this is not a clone or a native picker test.                             |
+
+Pi 1.6.0 [ships for macOS, Linux, and Windows](https://github.com/earendil-works/pi/releases/tag/v1.6.0), and upstream's [packaged smoke jobs](https://github.com/earendil-works/pi/actions/runs/44721892416) passed on all three. Pi uses the same [session loader](https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/src/core/session-manager.ts) across platforms. That is upstream coverage, not proof of Wash's terminal, filesystem privacy, or hard-link behavior beyond the tested setup. See [Pi usage and limits](multi-harness.md#verification-and-remaining-limits). Additional Pi versions need their own installed verification.
+
+## Claude Code recognition policy
 
 Session surgery is enabled only when the source passes the full record-shape
 recognizer. Claude Code's recorded version is retained as diagnostic metadata;

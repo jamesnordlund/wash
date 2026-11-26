@@ -2,7 +2,7 @@
   "name": "wash-session",
   "version": "0.1.2",
   "private": true,
-  "description": "Experimental pre-alpha prefix-preserving Claude Code session surgery (/wash).",
+  "description": "Pre-alpha verified session washes for Claude Code and Pi; optional manual handoff for Codex.",
   "keywords": [
     "claude-code",
     "session",

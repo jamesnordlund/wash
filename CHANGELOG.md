@@ -7,6 +7,15 @@ This project is experimental pre-alpha software. The format is loosely based on
 
 ## [Unreleased]
 
+### Added
+
+- Native Pi 1.6.0 `/wash`: review an automatic cut and exact correction, then
+  verify and audit a new clone for ordinary `pi --session <id>` resume. The
+  checkout package was exercised on macOS; no new Claude dependency.
+- Optional Codex 0.172.0 `$wash-handoff:wash-handoff` skill for a user-reviewed
+  continuation draft. It does not create or resume a clone. Full Codex wash
+  remains blocked on independent saved-context verification and approval proof.
+
 ## [0.1.2] — 2026-08-09
 
 ### Added
