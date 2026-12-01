@@ -9,7 +9,6 @@ from pathlib import Path
 import pty
 import re
 import select
-import shlex
 import signal
 import struct
 import sys
@@ -23,15 +22,8 @@ workspace = root / "workspace"
 sessions = root / "custom sessions ' test"
 flags = ["--no-tools", "--no-extensions", "--no-mcp", "--no-approve", "--no-context-files",
          "--no-skills", "--no-prompt-templates", "--no-themes", "--offline"]
-if run == "preview-only":
-    flags.remove("--no-themes")
 args = [node, cli, *flags, "-e", str(root / "bundle" / "extension.ts"),
         "--session-dir", str(sessions), "--session", source]
-if run == "resume":
-    # Validate the actual command's quoting and launch its arguments/cwd, with inert smoke flags.
-    resume = shlex.split((root / "resume-command").read_text())
-    assert resume == ["cd", str(workspace), "&&", "pi", "--session-dir", str(sessions), "--session", source], resume
-    args = [node, cli, *flags, *resume[4:]]
 
 pid, fd = pty.fork()
 if not pid:
@@ -55,8 +47,12 @@ log = bytearray()
 start = 0
 # Pi can emit OSC hyperlink resets even when hyperlinks are disabled.
 ansi = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
-approval_header = "Wash: approve the complete user-authored plan just reviewed?"
 manual_action = "Show correction for manual copy"
+forbidden_handoff = (
+    "Approve exact plan and publish",
+    "Verified clone and audit committed",
+    "Resume:",
+)
 
 
 def display(offset=0):
@@ -171,8 +167,7 @@ def manual_plan(message):
         collected.extend(page_rows)
         page_wrap |= page_rows[-1].endswith(" ↩")
         choose(1)
-    assert not any("Approve exact plan and publish" in row for row in
-                   screen_until(lambda rows: "  " + manual_action in rows))
+    screen_until(lambda rows: "  " + manual_action in rows)
     start = next(index for index, row in enumerate(collected) if row.startswith("User-authored correction"))
     # The instruction itself can wrap in the narrow viewport.
     while collected[start].endswith(" ↩"):
@@ -313,8 +308,8 @@ def manual_review():
 def plan_screen():
     # PTY chunks can end after Cancel Wash, before the rest of the selector.
     return until(r"Wash plan \d+/\d+[\s\S]*Continue preview[\s\S]*Edit full correction|"
-                 rf"{re.escape(approval_header)}[\s\S]*Approve exact plan and publish[\s\S]*Browse cuts again|"
-                 r"publication is unavailable[\s\S]*Browse cuts again", "Cancel Wash")
+                 r"Wash preview complete[\s\S]*Show correction for manual copy[\s\S]*Browse cuts again",
+                 "Cancel Wash")
 
 
 def assert_plan(pages, selected, message):
@@ -338,8 +333,8 @@ def assert_plan(pages, selected, message):
 
 def review(selected=cut):
     send(f"/wash --entry {selected}\r".encode())
-    if run in ("preview-only", "tiny", "wrong-version-package-dir", "fake-suffix-cli",
-               "env-tui-write-log", "env-tui-debug", "env-tui-debug-redraw"):
+    if run in ("tiny", "wrong-version-package-dir", "fake-suffix-cli", "env-tui-write-log",
+               "env-tui-debug", "env-tui-debug-redraw"):
         seen = until(r"Relaunch with Pi 1\.6\.0 on macOS in a local\s+offline fullscreen TUI "
                      r"using all documented\s+restricted flags\.")
         assert all(marker not in seen for marker in
@@ -356,13 +351,6 @@ def review(selected=cut):
     until("write the full corrective user message", "newline")
     send(b"\x1b[200~" + correction.encode() + b"\x1b[201~")
     until("Keep the exact final line")
-    if run == "release-hold":
-        send(b"\x07")  # Ctrl+G while the full draft is still in the editor.
-        while drain(0.2):
-            pass
-        assert not list(root.glob("pi-editor-*/prompt.md"))
-        assert not (root / "external-editor-launched").exists()
-        assert not (root / "external-editor-saw-prompt").exists()
     send(b"\r")
     pages = []
     for _ in range(12):
@@ -375,105 +363,19 @@ def review(selected=cut):
     else:
         raise RuntimeError("review did not terminate")
     assert_plan(pages, selected, correction)
-    assert "Verified clone and audit committed" not in display()
-    assert len(list(sessions.glob("*.jsonl"))) == 2
-    if run in ("release-hold", "label-refusal", "unsafe-fields", "storage-refusal"):
-        reason = {"release-hold": "not been cleared", "label-refusal": "session-wide labels",
-                  "unsafe-fields": "saved Pi fields",
-                  "storage-refusal": r"Wash private storage:.*(?:worktree|repository)"}[run]
-        assert re.search(reason, seen) and "publication is unavailable" in seen
-        assert "Approve exact plan and publish" not in seen
-        choose(0)
-    elif run == "resize":
-        assert "Approve exact plan and publish" in seen
-        resize(37, 150)
-        os.kill(pid, signal.SIGWINCH)
-        # Pi may dismiss an aborted selector without a notification. The main
-        # editor must accept a fresh command without any manual dismissal.
-        send(b"/wash --resize-probe\r")
-        until(r"Usage: /wash \[--entry ID\]")
-        assert "Verified clone and audit committed" not in display()
-    elif run == "cancel":
-        assert "Approve exact plan and publish" in seen
-        choose(0)
-    else:
-        assert "Approve exact plan and publish" in seen
-        if run == "stale":
-            file = sessions / source_file
-            leaf = json.loads(file.read_bytes().splitlines()[-1])["id"]
-            with file.open("a") as target:
-                target.write(json.dumps({"type": "label", "id": "late-test-entry", "parentId": leaf,
-                                         "timestamp": "2026-01-01T00:00:00.000Z", "targetId": leaf,
-                                         "label": "late revision"}) + "\n")
-        choose(1)
-        if run == "audit-failure":
-            until("clone was rolled back")
-        elif run == "stale":
-            until("source changed")
-        else:
-            clone_id = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
-            handoff = rf"Resume: (cd .* --session ({clone_id}))"
-            result = until("Verified clone and audit committed", handoff)
-            resume = re.search(handoff, result)
-            assert shlex.split(resume[1]) == ["cd", str(workspace), "&&", "pi", "--session-dir",
-                                              str(sessions), "--session", resume[2]]
-            assert resume[2] != source
-            (root / "resume-command").write_text(resume[1])
-            (root / "published-id").write_text(resume[2])
-    if run != "publish":
-        while drain(0.08):
-            pass
-        assert "Resume: cd" not in display()
-    if run == "release-hold":
-        assert_status_private()
+    manual_view(correction)
+    while drain(0.08):
+        pass
 
 
 try:
-    if run == "resume":
-        until("RETAINED_ASSISTANT", "Keep the exact final line")
-        assert not re.search("REMOVED_ASSISTANT|ABANDONED_BRANCH", display())
-        send(b"RESUME_PROBE\r")
-        until("RESUME_LOOPBACK_DONE")
-    elif run == "model-only":
-        until("NEWER_DECOY_ASSISTANT")
-        send(b"MODEL_ONLY_PROBE\r")
-        until("MODEL_ONLY_DONE", "Approve exact plan and publish", "touch MODEL_SIDE_EFFECT")
-        for _ in range(5):
-            drain(0.1)
-        assert "Wash legal cut" not in display() and "Resume: cd" not in display()
-        assert not (workspace / "MODEL_SIDE_EFFECT").exists()
-        send(b"/wash\r")
-        until("Wash legal cut", "Use this cut")
-        choose(1)
-        until("Edit full correction")
-        choose(1)
-        until("write the full corrective user message")
-        correction_line = "Operator checking preview only."
-        send((correction_line + "\r").encode())
-        pages = []
-        for _ in range(12):
-            seen = plan_screen()
-            if "Continue preview" not in seen:
-                assert "publication is unavailable" in seen
-                assert_plan(pages, None, correction_line)
-                choose(0)
-                while drain(0.08):
-                    pass
-                # The assistant's text can redraw; only the real dialog is forbidden.
-                assert approval_header not in display()
-                assert "Resume: cd" not in display()
-                break
-            pages.append(seen)
-            choose(1)
-        else:
-            raise RuntimeError("review was not disarmed after chat")
+    until("REMOVED_ASSISTANT")
+    if run.startswith("manual-"):
+        manual_review()
     else:
-        until("REMOVED_ASSISTANT")
-        if run.startswith("manual-"):
-            manual_review()
-        else:
-            review()
+        review()
     assert b"\x1b]52;" not in log, "Pi emitted a terminal clipboard command"
+    assert all(marker not in display() for marker in forbidden_handoff)
     assert not (root / "external-editor-launched").exists()
     assert not (root / "external-editor-saw-prompt").exists()
 finally:

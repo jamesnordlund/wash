@@ -21,12 +21,6 @@ const source = join(root, "packages", "pi");
 const previewGraph = {
   pi: ["command.js", "native-context.js", "session.js"],
 };
-const candidateGraph = {
-  ...previewGraph,
-  pi: [...previewGraph.pi, "publish.js"],
-  "private-state": ["git.js", "index.js"],
-  "wash-audit": ["index.js"],
-};
 
 function fileIdentity(info, artifact) {
   assert(info.isFile(), `bundle: non-regular artifact ${artifact}`);
@@ -66,7 +60,7 @@ async function readStableRegularFile(path, artifact) {
   }
 }
 
-async function build(bundle, scratch, candidate) {
+async function build(bundle, scratch) {
   // tsc emits modules reached through type-only imports. Emit off-package, then
   // copy only the runtime graph; a release destination never contains the writer.
   const emitted = await mkdtemp(join(scratch, ".pi-emit-"));
@@ -82,24 +76,25 @@ async function build(bundle, scratch, candidate) {
       ],
       { cwd: root, stdio: "inherit" },
     );
-    if (!candidate) await rm(bundle, { recursive: true, force: true });
+    await rm(bundle, { recursive: true, force: true });
     await mkdir(bundle);
-    const graph = candidate ? candidateGraph : previewGraph;
     const runtime = join(bundle, "runtime");
     await mkdir(runtime);
-    for (const [dir, files] of Object.entries(graph)) {
+    for (const [dir, files] of Object.entries(previewGraph)) {
       const path = join(runtime, dir);
       await mkdir(path);
       for (const file of files) await copyFile(join(emitted, dir, file), join(path, file));
       assert.deepEqual((await readdir(path)).sort(), [...files].sort());
     }
-    assert.deepEqual((await readdir(runtime)).sort(), Object.keys(graph).sort());
+    assert.deepEqual((await readdir(runtime)).sort(), Object.keys(previewGraph).sort());
     await import(pathToFileURL(join(runtime, "pi/command.js")).href);
-    if (candidate) await import(pathToFileURL(join(runtime, "pi/publish.js")).href);
-    else {
-      const session = await import(pathToFileURL(join(runtime, "pi/session.js")).href);
-      assert.deepEqual(Object.keys(session).sort(), ["sessionReadback", "snapshotSession"]);
-    }
+    assert.doesNotMatch(
+      await readFile(join(runtime, "pi/command.js"), "utf8"),
+      /(?:approv|publicat|publish|finishPiWash|clone|audit|resume)/i,
+      "bundle: compiled Pi command contains forbidden publication or resume capability",
+    );
+    const session = await import(pathToFileURL(join(runtime, "pi/session.js")).href);
+    assert.deepEqual(Object.keys(session).sort(), ["sessionReadback", "snapshotSession"]);
     for (const name of ["package.json", "extension.ts", "review-ui.ts"])
       await copyFile(join(source, name), join(bundle, name));
     await copyFile(join(root, "LICENSE"), join(bundle, "LICENSE"));
@@ -111,13 +106,6 @@ async function build(bundle, scratch, candidate) {
   } finally {
     await rm(emitted, { recursive: true, force: true });
   }
-}
-
-// Only the synthetic smoke driver requests this separate, fresh scratch output.
-export async function buildPiCandidate(smokeRoot) {
-  const bundle = join(smokeRoot, "candidate-bundle");
-  await build(bundle, smokeRoot, true);
-  return bundle;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -139,7 +127,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const stagedBundle = join(staging, "pi");
   const bundle = join(parent, "pi");
   try {
-    await build(stagedBundle, staging, false);
+    await build(stagedBundle, staging);
     const metadata = JSON.parse(await readFile(join(stagedBundle, "package.json"), "utf8"));
     const rootMetadata = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
     assert.equal(metadata.version, rootMetadata.version);

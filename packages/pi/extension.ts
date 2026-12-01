@@ -1,5 +1,4 @@
 import {
-  getAgentDir,
   getPackageDir,
   SessionManager,
   VERSION,
@@ -10,12 +9,8 @@ import { readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runPiWash, type PiCommand } from "./runtime/pi/command.js";
-import { snapshotSession } from "./runtime/pi/session.js";
 import { reviewUI } from "./review-ui.js";
 
-// Pi may paint saved fields before this extension can validate them. Do not
-// ship an enable switch until a safe leading review surface is demonstrated.
-const operatorPublicationCleared = false;
 const inMemory = (cwd: string, entries: unknown[]) =>
   SessionManager.inMemory(cwd, undefined, entries as FileEntry[]);
 
@@ -94,8 +89,6 @@ function supportedPreviewLaunch() {
 }
 
 export default function wash(pi: ExtensionAPI) {
-  let armedRevision: string | undefined;
-  let disarmed = false;
   let running: AbortController | undefined;
   const matches = (
     ctx: Pick<PiCommand, "mode" | "hasUI" | "sessionManager" | "cwd" | "isIdle">,
@@ -137,26 +130,6 @@ export default function wash(pi: ExtensionAPI) {
       return false;
     }
   };
-  pi.on("session_start", async (event, ctx) => {
-    if (!operatorPublicationCleared || event.reason !== "startup" || disarmed || !matches(ctx))
-      return;
-    try {
-      const startup = await snapshotSession(ctx.sessionManager, ctx.cwd, inMemory);
-      if (!startup.publicationRefusal && !disarmed && matches(ctx))
-        armedRevision = startup.revision;
-    } catch {
-      // Cannot prove the startup transcript and current review refer to the same bytes.
-    }
-  });
-  // A publication reviewer is review-only. Even a tool-free chat run requires a new launch.
-  const disarm = () => {
-    disarmed = true;
-    armedRevision = undefined;
-    running?.abort();
-  };
-  pi.on("agent_start", disarm);
-  pi.on("before_provider_request", disarm);
-  pi.on("session_shutdown", disarm);
   pi.registerCommand("wash", {
     description: "Offline cut and correction preview for the active saved Pi session",
     handler: async (args, ctx) => {
@@ -194,18 +167,9 @@ export default function wash(pi: ExtensionAPI) {
             ui: reviewUI(ctx.ui),
           },
           {
-            open: (file, dir) => SessionManager.open(file, dir),
             inMemory,
-            publicationHold: operatorPublicationCleared
-              ? undefined
-              : "the installed Pi operator profile has not been cleared for safe review before transcript rendering",
-            agentDir: getAgentDir(),
             version: VERSION,
             terminal: () => ({ columns: process.stdout.columns, rows: process.stdout.rows }),
-            canPublish(review, revision) {
-              if (armedRevision !== revision || !matches(review)) armedRevision = undefined;
-              return !disarmed && armedRevision === revision;
-            },
           },
           controller.signal,
         );

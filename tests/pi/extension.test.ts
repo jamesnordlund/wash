@@ -61,9 +61,8 @@ interface Paths {
 interface RuntimeState {
   version: unknown;
   runCalls: unknown[][];
-  snapshotCalls: number;
+  runImplementation?: (...args: unknown[]) => Promise<void>;
   reviewUICalls: number;
-  agentDirCalls: number;
   identityReads: string[];
   sourceReads: string[];
   notifications: { text: string; kind: unknown }[];
@@ -234,9 +233,7 @@ async function fixture(amend: Amend = () => {}) {
   const state: RuntimeState = {
     version: profile.version,
     runCalls: [],
-    snapshotCalls: 0,
     reviewUICalls: 0,
-    agentDirCalls: 0,
     identityReads: [],
     sourceReads: [],
     notifications: [],
@@ -249,9 +246,7 @@ async function fixture(amend: Amend = () => {}) {
       `${stateModule}
 export const VERSION = state.version;
 export const getPackageDir = () => ${JSON.stringify(sdk)};
-export const getAgentDir = () => { state.agentDirCalls++; return "/synthetic/agent"; };
 export const SessionManager = {
-  open() { throw new Error("source open sentinel"); },
   inMemory() { throw new Error("source in-memory sentinel"); },
 };
 `,
@@ -259,13 +254,10 @@ export const SessionManager = {
     writeFile(
       join(root, "command.mjs"),
       `${stateModule}
-export async function runPiWash(...args) { state.runCalls.push(args); }
-`,
-    ),
-    writeFile(
-      join(root, "session.mjs"),
-      `${stateModule}
-export async function snapshotSession() { state.snapshotCalls++; throw new Error("snapshot sentinel"); }
+export async function runPiWash(...args) {
+  state.runCalls.push(args);
+  return state.runImplementation?.(...args);
+}
 `,
     ),
     writeFile(
@@ -284,7 +276,6 @@ export function reviewUI() { state.reviewUICalls++; return {}; }
     compiled
       .replace("@earendil-works/pi-coding-agent", "./host.mjs")
       .replace("./runtime/pi/command.js", "./command.mjs")
-      .replace("./runtime/pi/session.js", "./session.mjs")
       .replace("./review-ui.js", "./review-ui.mjs"),
   );
 
@@ -372,9 +363,7 @@ async function expectRefusal(amend: Amend) {
   const f = await fixture(amend);
   await f.command.handler("", f.ctx);
   expect(f.state.runCalls).toHaveLength(0);
-  expect(f.state.snapshotCalls).toBe(0);
   expect(f.state.reviewUICalls).toBe(0);
-  expect(f.state.agentDirCalls).toBe(0);
   expect(f.state.sourceReads).toEqual([]);
   expect(f.state.notifications).toEqual([{ text: refusal, kind: "warning" }]);
   expect(f.state.notifications[0]!.text).not.toContain(f.paths.root);
@@ -382,10 +371,9 @@ async function expectRefusal(amend: Amend) {
 }
 
 describe("Pi extension supported preview boundary", () => {
-  it("keeps /wash registered and reaches runPiWash only for the exact profile", async () => {
+  it("keeps /wash registered and passes only preview inputs for the exact profile", async () => {
     const f = await fixture();
-    await f.handlers.get("session_start")?.({ reason: "startup" }, f.ctx);
-    expect(f.state.snapshotCalls).toBe(0);
+    expect(f.handlers.size).toBe(0);
     expect(f.state.identityReads).toEqual([]);
 
     await f.command.handler("", f.ctx);
@@ -396,9 +384,72 @@ describe("Pi extension supported preview boundary", () => {
     expect(f.state.notifications).toEqual([]);
     expect(f.state.identityReads).toEqual(["getSessionId", "getSessionDir"]);
     const host = f.state.runCalls[0]![2] as Record<string, unknown>;
+    expect(Object.keys(host).sort()).toEqual(["inMemory", "terminal", "version"]);
     expect(host.version).toBe("1.6.0");
-    expect(host.publicationHold).toMatch(/not been cleared/);
-    expect(host).not.toHaveProperty("loadPublication");
+  });
+
+  it("keeps concurrency and resize interruption command-local", async () => {
+    const f = await fixture();
+    f.state.runImplementation = async (...args) => {
+      const signal = args[3] as AbortSignal;
+      await new Promise<never>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    };
+
+    const running = f.command.handler("", f.ctx);
+    await vi.waitFor(() => expect(f.state.runCalls).toHaveLength(1));
+    await f.command.handler("", f.ctx);
+    expect(f.state.notifications).toContainEqual({
+      text: "Wash is already in progress",
+      kind: "warning",
+    });
+
+    process.stdout.emit("resize");
+    await running;
+    expect(f.state.notifications).toContainEqual({
+      text: "Wash review interrupted. Run /wash to review again.",
+      kind: "warning",
+    });
+
+    f.state.runImplementation = undefined;
+    await f.command.handler("", f.ctx);
+    expect(f.state.runCalls).toHaveLength(2);
+  });
+
+  it("contains no supported publication, finalization, or resume seam", async () => {
+    const [command, extension] = await Promise.all([
+      readFile("src/pi/command.ts", "utf8"),
+      readFile("packages/pi/extension.ts", "utf8"),
+    ]);
+    for (const marker of [
+      "node:crypto",
+      "NativeAuditPlan",
+      "OpenSession",
+      "./publish.js",
+      "loadPublication",
+      "publicationHold",
+      "canPublish",
+      "Approve exact plan and publish",
+      "finishPiWash",
+      "Verified clone and audit committed",
+      "Resume:",
+    ])
+      expect(command).not.toContain(marker);
+    expect(command).toContain("Show correction for manual copy");
+    for (const marker of [
+      "operatorPublicationCleared",
+      "armedRevision",
+      "disarmed",
+      "getAgentDir",
+      "snapshotSession",
+      "SessionManager.open",
+      'pi.on("session_start"',
+      'pi.on("agent_start"',
+      'pi.on("before_provider_request"',
+      'pi.on("session_shutdown"',
+    ])
+      expect(extension).not.toContain(marker);
   });
 
   it("re-evaluates the launch immediately before source access", async () => {

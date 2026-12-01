@@ -1,7 +1,5 @@
-import { randomBytes } from "node:crypto";
-import type { NativeAuditPlan } from "../wash-audit/index.js";
 import { legalCuts, prefixAt, textOf } from "./native-context.js";
-import { snapshotSession, type ActiveSession, type OpenSession, type PiEntry } from "./session.js";
+import { snapshotSession, type ActiveSession, type PiEntry } from "./session.js";
 
 interface Viewport {
   columns: number;
@@ -33,7 +31,6 @@ export interface PiCommand {
 
 const controls = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\uFFFD]/u;
 const cancel = "Cancel Wash";
-const approve = "Approve exact plan and publish";
 const next = "Continue preview";
 const edit = "Edit full correction";
 const manualCopy = "Show correction for manual copy";
@@ -118,13 +115,8 @@ export function previewPages(
 }
 
 interface Host {
-  open: OpenSession;
   inMemory: Parameters<typeof snapshotSession>[2];
-  agentDir: string;
   version: string;
-  canPublish(ctx: PiCommand, revision: string): boolean;
-  publicationHold?: string;
-  loadPublication?(): Promise<typeof import("./publish.js")>;
   terminal(): Viewport;
 }
 
@@ -184,34 +176,6 @@ export async function runPiWash(
   // A Git invocation is not an OS-enforced read-only boundary. Do not probe.
   const status = "Git status unknown.";
   const advisory = `${status}\nWorkspace advisory only. Wash makes no rollback or attribution claims and does not change workspace files.`;
-  const canPublish = () =>
-    !!host.loadPublication && !host.publicationHold && host.canPublish(ctx, snapshot.revision);
-  let previewReason =
-    snapshot.publicationRefusal ??
-    host.publicationHold ??
-    (canPublish() ? undefined : "this Pi launch is outside the operator publication profile");
-  let publication: Awaited<ReturnType<NonNullable<Host["loadPublication"]>>> | undefined;
-  if (!previewReason && host.loadPublication) {
-    try {
-      publication = await host.loadPublication();
-      await publication.preflightPiStorage(snapshot.workspace, snapshot.dir, host.agentDir);
-    } catch (error) {
-      const detail =
-        error instanceof Error && error.message.startsWith("Wash private storage:")
-          ? error.message
-          : "private storage could not be verified";
-      previewReason = detail;
-    }
-  }
-  const eligible = previewReason === undefined;
-  if (previewReason) ui.notify(`Wash preview only: ${previewReason}`, "warning");
-  const checkAuthority = () => {
-    checkDisplay();
-    if (ctx.sessionManager.getLeafId() !== snapshot.leaf)
-      throw new Error("Pi source changed; run /wash again to review a fresh plan");
-    if (!ctx.isIdle() || !canPublish())
-      throw new Error("Wash operator profile changed; no approval can be used");
-  };
   const assertFresh = async () => {
     const { sessionManager, cwd } = ctx;
     checkDisplay();
@@ -225,10 +189,6 @@ export async function runPiWash(
       sessionManager.getLeafId() !== snapshot.leaf
     )
       throw new Error("Pi source changed; run /wash again to review a fresh plan");
-  };
-  const assertCurrent = async () => {
-    await assertFresh();
-    checkAuthority();
   };
   let draft = "";
   for (;;) {
@@ -314,28 +274,17 @@ export async function runPiWash(
         ui.notify("Wash requires a nonempty correction", "warning");
         continue;
       }
-      const plan: NativeAuditPlan = Object.freeze({
-        harness: "pi",
-        harnessVersion: host.version,
-        profile: eligible ? profile : "preview-only",
-        sourceId: snapshot.sourceId,
-        sourceRevision: snapshot.revision,
-        workspace: snapshot.workspace,
-        branchId: snapshot.leaf,
-        cutKind: "entry",
-        cutId: cut.id,
-        message,
-      });
       // A JSON string for each logical line preserves leading/trailing spaces and blank lines.
       const review = [
-        `Source: ${plan.sourceId}`,
-        `Revision: ${plan.sourceRevision}`,
-        `Workspace: ${JSON.stringify(plan.workspace)}`,
-        `Active leaf: ${plan.branchId}`,
-        `Last retained Pi entry: ${plan.cutId}`,
-        `Review profile: ${plan.profile}`,
+        `Source: ${snapshot.sourceId}`,
+        `Revision: ${snapshot.revision}`,
+        `Workspace: ${JSON.stringify(snapshot.workspace)}`,
+        `Active leaf: ${snapshot.leaf}`,
+        `Last retained Pi entry: ${cut.id}`,
+        `Pi version: ${host.version}`,
+        `Review profile: ${profile}`,
         "User-authored correction (one JSON string per line, ↩ marks a soft wrap):",
-        ...plan.message.split("\n").map((line) => JSON.stringify(line)),
+        ...message.split("\n").map((line) => JSON.stringify(line)),
         "End of correction.",
       ].join("\n");
       let pages: string[][];
@@ -364,15 +313,12 @@ export async function runPiWash(
       }
       if (revise) continue;
       await assertFresh();
-      const mayApprove = eligible && canPublish();
       const back = "Browse cuts again";
       const selected = await select(
-        mayApprove
-          ? "Wash: approve the complete user-authored plan just reviewed?"
-          : `Wash preview only: publication is unavailable.\n${previewReason ?? "The operator publication profile changed."}`,
-        [cancel, mayApprove ? approve : manualCopy, edit, back],
+        "Wash preview complete. Choose explicit manual copy to use the reviewed correction.",
+        [cancel, manualCopy, edit, back],
       );
-      if (selected === manualCopy && !mayApprove) {
+      if (selected === manualCopy) {
         await assertFresh();
         const stale = new AbortController();
         const copySignal = AbortSignal.any([signal, stale.signal]);
@@ -392,7 +338,7 @@ export async function runPiWash(
         };
         timer = setTimeout(checkCopySource, copyFreshnessIntervalMs);
         try {
-          await ui.showCorrection(plan.message, { ...dialog, signal: copySignal });
+          await ui.showCorrection(message, { ...dialog, signal: copySignal });
         } finally {
           closed = true;
           clearTimeout(timer);
@@ -404,46 +350,6 @@ export async function runPiWash(
       }
       if (selected === edit) continue;
       if (selected === back) break;
-      if (!publication || !mayApprove || selected !== approve) return;
-      checkAuthority();
-      const { nativePlanSha256, finishPiWash } = publication;
-      const planSha256 = nativePlanSha256(plan);
-      let available = true;
-      const id = await finishPiWash({
-        snapshot,
-        prefix,
-        plan,
-        open: host.open,
-        agentDir: host.agentDir,
-        assertCurrent,
-        checkAuthority,
-        consumeApproval(presented) {
-          if (!available) return;
-          available = false;
-          if (presented !== plan || nativePlanSha256(presented) !== planSha256) return;
-          return { planSha256, sha256: randomBytes(32).toString("hex") };
-        },
-        cleanupWarning: () =>
-          ui.notify(
-            "Wash private staging cleanup could not be confirmed; do not remove unknown files",
-            "warning",
-          ),
-      });
-      try {
-        await assertCurrent();
-        checkAuthority();
-      } catch {
-        ui.notify(
-          "Verified clone and audit committed, but resume handoff was suppressed because the review is no longer current.",
-          "warning",
-        );
-        return;
-      }
-      const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-      ui.notify(
-        `Verified clone and audit committed. ${status} Recheck workspace before resuming.\nResume: cd ${quote(plan.workspace)} && pi --session-dir ${quote(snapshot.dir)} --session ${id}`,
-        "info",
-      );
       return;
     }
   }
