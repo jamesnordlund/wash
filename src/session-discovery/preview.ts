@@ -375,6 +375,7 @@ export async function readPreview(
   let ambiguousMarker: number | undefined;
   let cwd: string | undefined;
   let metadata = 0;
+  let environment = 0;
   const lines = text.slice(0, -1).split("\n");
   for (const [index, line] of lines.entries()) {
     const unsupported = (reason: string) => new PreviewError(`record ${index + 1}: ${reason}`);
@@ -492,10 +493,13 @@ export async function readPreview(
       throw unsupported("missing message identity or workspace");
     if (r.type === "attachment") {
       if (!promptAttachment(r, afterAssistant)) throw unsupported("unrecognized attachment");
+      if (r.attachment.type === "environment") environment++;
       ids.add(r.uuid);
       rows.push({ uuid: r.uuid, role: "attachment", text: "" });
       continue;
     }
+    if (r.version !== "2.1.332" || r.entrypoint !== "sdk-cli")
+      throw unsupported("unsupported Claude Code saved-record profile");
     if (r.message?.role !== r.type || r.message.context_management != null) {
       throw unsupported("unexpected message role or context edits");
     }
@@ -520,6 +524,7 @@ export async function readPreview(
   }
   if (ambiguousMarker !== undefined)
     throw new PreviewError(`record ${ambiguousMarker}: ambiguous leafless last-prompt marker`);
+  if (environment !== 1) throw new PreviewError("missing or ambiguous linked environment profile");
   const leaf = rows.at(-1);
   if (
     !leaf ||

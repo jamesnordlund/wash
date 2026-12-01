@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
+import {
+  cp,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,6 +30,8 @@ const pi = join(root, "build", "pi");
 const skill = join(root, "build", "skill", "wash");
 const piFiles = [
   "LICENSE",
+  "SHA256SUMS",
+  "bundle.json",
   "extension.ts",
   "package.json",
   "review-ui.ts",
@@ -41,18 +54,64 @@ const skillFiles = [
 async function inventory(dir, expected) {
   assert((await lstat(dir)).isDirectory(), `Expected a bundle directory at ${dir}`);
   const files = new Map();
+  const directories = new Set(
+    expected.flatMap((path) => {
+      const parts = path.split("/");
+      return parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join("/"));
+    }),
+  );
   for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
-    if (entry.isDirectory()) continue;
     const path = join(entry.parentPath, entry.name);
-    assert(entry.isFile(), `Unexpected artifact entry ${path}`);
+    const artifact = relative(dir, path).split(sep).join("/");
+    if (entry.isDirectory()) {
+      assert(directories.has(artifact), `Unexpected artifact directory ${artifact}`);
+      continue;
+    }
+    assert(entry.isFile(), `Unexpected artifact entry ${artifact}`);
     files.set(
-      relative(dir, path).split(sep).join("/"),
+      artifact,
       createHash("sha256")
         .update(await readFile(path))
         .digest("hex"),
     );
   }
   assert.deepEqual([...files.keys()].sort(), expected, `Unexpected inventory at ${dir}`);
+  return files;
+}
+
+async function piInventory() {
+  const files = await inventory(pi, piFiles);
+  const metadata = JSON.parse(await readFile(join(pi, "package.json"), "utf8"));
+  const rootMetadata = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+  const manifest = JSON.parse(await readFile(join(pi, "bundle.json"), "utf8"));
+  assert.deepEqual(manifest, {
+    artifact_kind: "pi-extension",
+    name: metadata.name,
+    version: rootMetadata.version,
+    node: rootMetadata.engines.node,
+    profile: "pi-1.6.0-macos-operator-tui",
+    source_commit: execFileSync("git", ["--no-optional-locks", "rev-parse", "--verify", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim(),
+    source_dirty:
+      execFileSync(
+        "git",
+        ["--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all", "-z"],
+        { cwd: root },
+      ).length !== 0,
+    peer_dependencies: metadata.peerDependencies,
+  });
+  assert.equal(metadata.version, rootMetadata.version);
+  assert.deepEqual(metadata.peerDependencies, {
+    "@earendil-works/pi-coding-agent": "1.6.0",
+  });
+  const checksums = `${piFiles
+    .filter((path) => path !== "SHA256SUMS")
+    .sort()
+    .map((path) => `${files.get(path)}  ${path}`)
+    .join("\n")}\n`;
+  assert.equal(await readFile(join(pi, "SHA256SUMS"), "utf8"), checksums);
   return files;
 }
 
@@ -85,10 +144,10 @@ try {
 
   if (!launchOnly) {
     run("bundle:pi");
-    const firstPi = await inventory(pi, piFiles);
+    const firstPi = await piInventory();
     // verify ends with smoke:skill, which invokes the Claude build.
     run("smoke:skill");
-    assert.deepEqual(await inventory(pi, piFiles), firstPi, "verify build changed the Pi bundle");
+    assert.deepEqual(await piInventory(), firstPi, "verify build changed the Pi bundle");
 
     const firstSkill = await inventory(skill, skillFiles);
     run("bundle:pi");
@@ -102,14 +161,10 @@ try {
       "Build isolation passed in both CI workflow orders using bundle:pi and the verify build path (smoke:skill)",
     );
 
-    const secondPi = await inventory(pi, piFiles);
+    const secondPi = await piInventory();
     if (process.platform === "darwin") {
       run("install:skill", "--", "--scope", "project", "--project-dir", work);
-      assert.deepEqual(
-        await inventory(pi, piFiles),
-        secondPi,
-        "Claude install changed the Pi bundle",
-      );
+      assert.deepEqual(await piInventory(), secondPi, "Claude install changed the Pi bundle");
       assert.deepEqual(
         await inventory(join(work, ".claude", "skills", "wash"), skillFiles),
         await inventory(skill, skillFiles),
@@ -131,7 +186,7 @@ try {
       assert.doesNotMatch(result.stdout, /^> .* bundle$/m, "Refused Claude install ran the bundle");
       assert.deepEqual(await readdir(work), [], "Refused Claude install changed the project");
       assert.deepEqual(
-        await inventory(pi, piFiles),
+        await piInventory(),
         secondPi,
         "Refused Claude install changed the Pi bundle",
       );
@@ -142,10 +197,112 @@ try {
       );
       console.log("Claude install refused before bundling on non-Darwin");
     }
+
+    const builderFixture = join(temp, "builder-fixture");
+    await mkdir(builderFixture);
+    await mkdir(join(builderFixture, "packages"));
+    for (const directory of ["scripts", "packages/pi", "src", "schemas"])
+      await cp(join(root, directory), join(builderFixture, directory), { recursive: true });
+    for (const file of [".gitignore", "LICENSE", "package.json", "tsconfig.json"])
+      await cp(join(root, file), join(builderFixture, file));
+    await symlink(
+      join(root, "node_modules"),
+      join(builderFixture, "node_modules"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    execFileSync("git", ["init", "-q", "--template="], { cwd: builderFixture, env });
+    execFileSync("git", ["config", "user.email", "wash-builder@example.invalid"], {
+      cwd: builderFixture,
+      env,
+    });
+    execFileSync("git", ["config", "user.name", "Wash Builder Smoke"], {
+      cwd: builderFixture,
+      env,
+    });
+    execFileSync("git", ["add", "--all"], { cwd: builderFixture, env });
+    execFileSync("git", ["commit", "-q", "-m", "builder fixture"], {
+      cwd: builderFixture,
+      env,
+    });
+    execFileSync("git", ["config", "status.showUntrackedFiles", "no"], {
+      cwd: builderFixture,
+      env,
+    });
+    const hiddenSource = "packages/pi/hidden-untracked-source.ts";
+    await writeFile(join(builderFixture, hiddenSource), "export {};\n");
+    assert.equal(
+      execFileSync("git", ["--no-optional-locks", "status", "--porcelain=v1", "-z"], {
+        cwd: builderFixture,
+        env,
+      }).length,
+      0,
+      "Git fixture did not hide the untracked source through configuration",
+    );
+    const fullStatus = execFileSync(
+      "git",
+      ["--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all", "-z"],
+      { cwd: builderFixture, env },
+    );
+    assert(
+      fullStatus.includes(Buffer.from(`?? ${hiddenSource}\0`)),
+      "Explicit full-untracked status did not expose the hidden source",
+    );
+    const builderOutput = execFileSync(
+      process.execPath,
+      [join(builderFixture, "scripts/build-pi.mjs")],
+      { cwd: builderFixture, env, encoding: "utf8" },
+    );
+    assert.equal(
+      JSON.parse(await readFile(join(builderFixture, "build/pi/bundle.json"), "utf8")).source_dirty,
+      true,
+      "Pi manifest ignored an untracked source hidden by Git configuration",
+    );
+    assert.equal(builderOutput, "build/pi\n", "Pi builder printed an absolute output path");
+    const stableFixtureBundle = await inventory(join(builderFixture, "build/pi"), piFiles);
+    const trackedMetadataPath = join(builderFixture, "packages/pi/package.json");
+    const trackedMetadata = await readFile(trackedMetadataPath, "utf8");
+    const mutationBuild = spawn(process.execPath, [join(builderFixture, "scripts/build-pi.mjs")], {
+      cwd: builderFixture,
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let mutationStdout = "";
+    let mutationStderr = "";
+    mutationBuild.stdout.on("data", (chunk) => (mutationStdout += chunk));
+    mutationBuild.stderr.on("data", (chunk) => (mutationStderr += chunk));
+    let mutationFinished = false;
+    const mutationResult = new Promise((resolve, reject) => {
+      mutationBuild.once("error", reject);
+      mutationBuild.once("close", (code, signal) => {
+        mutationFinished = true;
+        resolve({ code, signal });
+      });
+    });
+    let stagingFound = false;
+    for (let attempt = 0; attempt < 2_000 && !stagingFound && !mutationFinished; attempt += 1) {
+      stagingFound = (await readdir(join(builderFixture, "build"))).some((entry) =>
+        entry.startsWith(".pi-stage-"),
+      );
+      if (!stagingFound) await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    assert(stagingFound, "Pi builder did not create a private staging directory");
+    await writeFile(trackedMetadataPath, `${trackedMetadata} `);
+    const mutationOutcome = await mutationResult;
+    assert.notEqual(
+      mutationOutcome.code,
+      0,
+      `Pi builder accepted a source mutation:\n${mutationStdout}${mutationStderr}`,
+    );
+    assert.match(mutationStderr, /Pi source status changed during build/);
+    assert.deepEqual(
+      await inventory(join(builderFixture, "build/pi"), piFiles),
+      stableFixtureBundle,
+      "Rejected source mutation replaced the prior Pi bundle",
+    );
   }
 
   if (sdk) {
-    if (launchOnly) await inventory(pi, piFiles);
+    if (launchOnly) await piInventory();
     const version = JSON.parse(await readFile(join(sdk, "package.json"), "utf8")).version;
     assert.equal(version, "1.6.0");
     const output = execFileSync(

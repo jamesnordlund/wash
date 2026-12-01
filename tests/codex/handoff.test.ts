@@ -14,7 +14,7 @@ async function json(file: URL) {
 }
 
 describe("Codex manual handoff package", () => {
-  it("contains only local plugin metadata and one skill", async () => {
+  it("contains only local plugin metadata and one skill with no capability surface", async () => {
     expect(await files(marketplace)).toEqual([".agents", "wash-handoff"]);
     expect(await files(new URL(".agents/", marketplace))).toEqual(["plugins"]);
     expect(await files(new URL(".agents/plugins/", marketplace))).toEqual(["marketplace.json"]);
@@ -26,18 +26,52 @@ describe("Codex manual handoff package", () => {
     expect(Object.keys(manifest).sort()).toEqual(["description", "name", "skills", "version"]);
     expect(manifest).toMatchObject({ name: "wash-handoff", skills: "./skills/" });
     const catalog = await json(new URL(".agents/plugins/marketplace.json", marketplace));
+    expect(Object.keys(catalog).sort()).toEqual(["name", "plugins"]);
     expect(catalog.plugins).toHaveLength(1);
+    expect(Object.keys(catalog.plugins[0]).sort()).toEqual([
+      "category",
+      "name",
+      "policy",
+      "source",
+    ]);
+    expect(Object.keys(catalog.plugins[0].source).sort()).toEqual(["path", "source"]);
     expect(catalog.plugins[0]).toMatchObject({
       name: manifest.name,
       source: { source: "local", path: "./wash-handoff" },
     });
+    expect(`${manifest.name}@${catalog.name}`).toBe("wash-handoff@wash-local");
+    expect(`$${manifest.name}:wash-handoff`).toBe("$wash-handoff:wash-handoff");
   });
 
-  it("identifies the draft as manual and tells the operator to paste it", async () => {
+  it("preserves the manual policy and marks evaluation evidence as not executed", async () => {
     const prompt = await readFile(new URL("SKILL.md", skill), "utf8");
     expect(prompt).toMatch(/^---\nname: wash-handoff\n/);
     expect(prompt).toContain("Manual handoff — no clone created.");
-    expect(prompt).toContain("Do not call tools");
+    expect(prompt).toContain(
+      "Do not call tools, read session files, write artifacts, or create, switch, fork, archive, or resume a chat.",
+    );
     expect(prompt).toContain("paste the block into a fresh Codex chat themselves");
+    expect(
+      Object.keys(
+        await json(
+          new URL(
+            "../../evaluation/multi-harness/codex-handoff/grounding.v1.json",
+            import.meta.url,
+          ),
+        ),
+      ).sort(),
+    ).toEqual(["fixtures", "gate", "status", "status_note", "version"]);
+    expect(
+      await json(
+        new URL("../../evaluation/multi-harness/codex-handoff/grounding.v1.json", import.meta.url),
+      ),
+    ).toMatchObject({
+      status: "prospective-not-executed",
+      status_note:
+        "Rubric fixtures only. No committed runner, external-model execution, candidate-bound output, adjudication, score, or pass result exists.",
+    });
+    expect(
+      (await json(new URL("../../evaluation/suggestions-gate.v1.json", import.meta.url))).status,
+    ).toBe("blocked-no-held-out-evidence");
   });
 });

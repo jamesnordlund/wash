@@ -338,8 +338,12 @@ def assert_plan(pages, selected, message):
 
 def review(selected=cut):
     send(f"/wash --entry {selected}\r".encode())
-    if run == "tiny":
-        until("Expand the terminal")
+    if run in ("preview-only", "tiny", "wrong-version-package-dir", "fake-suffix-cli",
+               "env-tui-write-log", "env-tui-debug", "env-tui-debug-redraw"):
+        seen = until(r"Relaunch with Pi 1\.6\.0 on macOS in a local\s+offline fullscreen TUI "
+                     r"using all documented\s+restricted flags\.")
+        assert all(marker not in seen for marker in
+                   ("Wash legal cut", "Wash workspace review", "Wash plan"))
         return
     if run == "unsupported-cut":
         until("not a legal active-branch entry")
@@ -373,11 +377,10 @@ def review(selected=cut):
     assert_plan(pages, selected, correction)
     assert "Verified clone and audit committed" not in display()
     assert len(list(sessions.glob("*.jsonl"))) == 2
-    if run in ("preview-only", "release-hold", "label-refusal", "unsafe-fields", "storage-refusal"):
+    if run in ("release-hold", "label-refusal", "unsafe-fields", "storage-refusal"):
         reason = {"release-hold": "not been cleared", "label-refusal": "session-wide labels",
                   "unsafe-fields": "saved Pi fields",
-                  "storage-refusal": r"Wash private storage:.*(?:worktree|repository)"
-                  }.get(run, "outside the operator publication profile")
+                  "storage-refusal": r"Wash private storage:.*(?:worktree|repository)"}[run]
         assert re.search(reason, seen) and "publication is unavailable" in seen
         assert "Approve exact plan and publish" not in seen
         choose(0)

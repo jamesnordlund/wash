@@ -283,9 +283,22 @@ try {
       type: "attachment",
       uuid: entry(2),
       parentUuid: entry(1),
-      attachment: { type: "date" },
+      version: "2.1.332",
+      entrypoint: "sdk-cli",
+      attachment: {
+        type: "environment",
+        snapshot: {
+          workingDirectory: work,
+          isWorktree: false,
+          isGitRepo: false,
+          additionalWorkingDirectories: [],
+          platform: "darwin",
+          shell: "zsh",
+          osVersion: "Darwin synthetic",
+        },
+      },
       renderedRole: "system",
-      rendered: [{ content: "synthetic date" }],
+      rendered: [{ content: "synthetic environment" }],
     },
     {
       type: "assistant",
@@ -314,7 +327,16 @@ try {
   ];
   const jsonl = (sessionId, records, cwd = work) =>
     records
-      .map((row) => JSON.stringify({ sessionId, ...(row.uuid ? { cwd } : {}), ...row }))
+      .map((row) =>
+        JSON.stringify({
+          sessionId,
+          ...(row.uuid ? { cwd } : {}),
+          ...(row.type === "user" || row.type === "assistant"
+            ? { version: "2.1.332", entrypoint: "sdk-cli" }
+            : {}),
+          ...row,
+        }),
+      )
       .join("\n") + "\n";
   const file = (sessionId) => join(sessionDir, `${sessionId}.jsonl`);
   const source = jsonl(id, rows);
@@ -345,7 +367,24 @@ try {
       ),
     ),
   );
-  await writeFile(file(wrongId), jsonl(wrongId, rows, home));
+  await writeFile(
+    file(wrongId),
+    jsonl(
+      wrongId,
+      rows.map((row) =>
+        row.attachment?.type === "environment"
+          ? {
+              ...row,
+              attachment: {
+                ...row.attachment,
+                snapshot: { ...row.attachment.snapshot, workingDirectory: home },
+              },
+            }
+          : row,
+      ),
+      home,
+    ),
+  );
   if (canOpen) await symlink(file(id), file(linkId));
   const alias = join(home, "chosen file.jsonl");
   await writeFile(alias, source);
@@ -371,17 +410,44 @@ try {
       pagedId,
       Array.from({ length: 22 }, (_, i) => {
         const type = i % 2 === 0 ? "user" : "assistant";
-        return {
-          type,
-          uuid: entry(i + 1),
-          parentUuid: i === 0 ? null : entry(i),
-          message: {
-            role: type,
-            content: `synthetic page entry ${i + 1}`,
-            stop_reason: type === "assistant" ? "end_turn" : undefined,
+        return [
+          {
+            type,
+            uuid: entry(i + 1),
+            parentUuid: i === 0 ? null : i === 1 ? entry(23) : entry(i),
+            message: {
+              role: type,
+              content: `synthetic page entry ${i + 1}`,
+              stop_reason: type === "assistant" ? "end_turn" : undefined,
+            },
           },
-        };
-      }),
+          ...(i === 0
+            ? [
+                {
+                  type: "attachment",
+                  uuid: entry(23),
+                  parentUuid: entry(1),
+                  version: "2.1.332",
+                  entrypoint: "sdk-cli",
+                  attachment: {
+                    type: "environment",
+                    snapshot: {
+                      workingDirectory: work,
+                      isWorktree: false,
+                      isGitRepo: false,
+                      additionalWorkingDirectories: [],
+                      platform: "darwin",
+                      shell: "zsh",
+                      osVersion: "Darwin synthetic",
+                    },
+                  },
+                  renderedRole: "system",
+                  rendered: [{ content: "synthetic environment" }],
+                },
+              ]
+            : []),
+        ];
+      }).flat(),
     ),
   );
 
@@ -461,7 +527,7 @@ try {
     assert.match(browse, /Cut browser — page 1\/1/);
     assert.match(browse, /5 retained, 0 omitted\n[^]*First omitted: none/);
     const pageTwo = success(["preview", "--session", pagedId, "--page", "2"]);
-    assert.match(pageTwo, /page 2\/2\n[^]*turn 11\): 22 retained, 0 omitted/);
+    assert.match(pageTwo, /page 2\/2\n[^]*turn 11\): 23 retained, 0 omitted/);
     assert.ok(!pageTwo.includes(`After ${entry(2)}`));
     const selected = success(exact);
     assert.equal(success(exact, approvals), selected, "piped approval must have no effect");

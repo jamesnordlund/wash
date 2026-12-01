@@ -16,13 +16,13 @@ import {
 } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { buildPiCandidate } from "./build-pi.mjs";
 
 const checkout = fileURLToPath(new URL("../", import.meta.url));
-const sdkDir = process.argv[2] && resolve(process.argv[2]);
+let sdkDir = process.argv[2] && resolve(process.argv[2]);
 const candidateSmoke = process.argv[3] === "--candidate";
 const manualOnly = process.argv[3] === "--manual-only";
 if (
@@ -34,6 +34,7 @@ if (
   throw new Error(
     "Usage on macOS: node scripts/smoke-pi.mjs <installed Pi 1.6.0 package directory> [--candidate | --manual-only]",
   );
+sdkDir = await realpath(sdkDir);
 const { SessionManager, VERSION } = await import(pathToFileURL(join(sdkDir, "dist/index.js")));
 assert.equal(VERSION, "1.6.0");
 const cli = await realpath(join(sdkDir, "dist/bundle/cli.js"));
@@ -49,20 +50,102 @@ const [cwd, home, agent, dir, bundle, previewBundle] = [
   "preview-bundle",
 ].map((name) => join(root, name));
 for (const path of [cwd, home, agent, dir]) await mkdir(path, { mode: 0o700 });
+const negativeCli = {
+  fake: join(root, "fake-sdk", "dist", "bundle", "cli.js"),
+  wrong: join(root, "wrong-version-sdk", "dist", "bundle", "cli.js"),
+};
+await mkdir(dirname(negativeCli.fake), { recursive: true });
+await Promise.all([
+  writeFile(join(root, "fake-sdk", "package.json"), JSON.stringify({ type: "module" })),
+  writeFile(
+    negativeCli.fake,
+    `#!/usr/bin/env node\nawait import(${JSON.stringify(
+      pathToFileURL(join(sdkDir, "dist", "bundle", "cli-runtime.js")).href,
+    )});\n`,
+  ),
+  cp(sdkDir, join(root, "wrong-version-sdk"), { recursive: true }),
+]);
+await writeFile(
+  join(root, "wrong-version-sdk", "package.json"),
+  JSON.stringify({
+    ...JSON.parse(await readFile(join(root, "wrong-version-sdk", "package.json"), "utf8")),
+    version: "1.6.1",
+  }),
+);
+await symlink(dirname(dirname(sdkDir)), join(root, "wrong-version-sdk", "node_modules"));
 await cp(join(checkout, "build/pi"), previewBundle, { recursive: true });
 await symlink(previewBundle, bundle);
 const gate = "const operatorPublicationCleared = false;";
 const assertPreviewBundle = async (path) => {
-  const runtime = join(path, "runtime");
-  assert.deepEqual((await readdir(runtime, { recursive: true })).sort(), [
-    "pi",
-    "pi/command.js",
-    "pi/native-context.js",
-    "pi/session.js",
-  ]);
+  const expected = [
+    "LICENSE",
+    "SHA256SUMS",
+    "bundle.json",
+    "extension.ts",
+    "package.json",
+    "review-ui.ts",
+    "runtime/pi/command.js",
+    "runtime/pi/native-context.js",
+    "runtime/pi/session.js",
+    "schemas/wash-audit.v2.schema.json",
+  ];
+  const directories = new Set(
+    expected.flatMap((artifact) => {
+      const parts = artifact.split("/");
+      return parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join("/"));
+    }),
+  );
+  const files = new Map();
+  for (const entry of await readdir(path, { recursive: true, withFileTypes: true })) {
+    const artifactPath = join(entry.parentPath, entry.name);
+    const artifact = relative(path, artifactPath).split(sep).join("/");
+    if (entry.isDirectory()) {
+      assert(directories.has(artifact), `Unexpected Pi artifact directory ${artifact}`);
+      continue;
+    }
+    assert(entry.isFile(), `Unexpected Pi artifact entry ${artifact}`);
+    files.set(
+      artifact,
+      createHash("sha256")
+        .update(await readFile(artifactPath))
+        .digest("hex"),
+    );
+  }
+  assert.deepEqual([...files.keys()].sort(), expected);
   const extension = await readFile(join(path, "extension.ts"), "utf8");
+  const metadata = JSON.parse(await readFile(join(path, "package.json"), "utf8"));
+  const rootMetadata = JSON.parse(await readFile(join(checkout, "package.json"), "utf8"));
+  const manifest = JSON.parse(await readFile(join(path, "bundle.json"), "utf8"));
   assert.equal(extension.split(gate).length, 2);
   assert(!extension.includes("publish.js") && !extension.includes("loadPublication"));
+  assert.equal(metadata.version, rootMetadata.version);
+  assert.deepEqual(metadata.peerDependencies, {
+    "@earendil-works/pi-coding-agent": "1.6.0",
+  });
+  assert.deepEqual(manifest, {
+    artifact_kind: "pi-extension",
+    name: metadata.name,
+    version: rootMetadata.version,
+    node: rootMetadata.engines.node,
+    profile: "pi-1.6.0-macos-operator-tui",
+    source_commit: execFileSync("git", ["--no-optional-locks", "rev-parse", "--verify", "HEAD"], {
+      cwd: checkout,
+      encoding: "utf8",
+    }).trim(),
+    source_dirty:
+      execFileSync(
+        "git",
+        ["--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all", "-z"],
+        { cwd: checkout },
+      ).length !== 0,
+    peer_dependencies: metadata.peerDependencies,
+  });
+  const checksums = `${expected
+    .filter((artifact) => artifact !== "SHA256SUMS")
+    .sort()
+    .map((artifact) => `${files.get(artifact)}  ${artifact}`)
+    .join("\n")}\n`;
+  assert.equal(await readFile(join(path, "SHA256SUMS"), "utf8"), checksums);
 };
 await assertPreviewBundle(bundle);
 const gitEnv = {
@@ -221,13 +304,22 @@ try {
   const auditDir = join(agent, "wash-audits");
   const stageDir = join(agent, "wash-stage");
   let activeBundle = previewBundle;
-  const terminal = (run, id = source.getSessionId(), selected = cut, draft = correction) =>
-    promisify(execFile)(
+  const terminal = (run, id = source.getSessionId(), selected = cut, draft = correction) => {
+    const launchEnv = { ...env };
+    let launchCli = cli;
+    if (run === "wrong-version-package-dir") {
+      launchCli = negativeCli.wrong;
+      launchEnv.PI_PACKAGE_DIR = sdkDir;
+    } else if (run === "fake-suffix-cli") launchCli = negativeCli.fake;
+    else if (run === "env-tui-write-log") launchEnv.PI_TUI_WRITE_LOG = join(root, "tui-write.log");
+    else if (run === "env-tui-debug") launchEnv.PI_TUI_DEBUG = "true";
+    else if (run === "env-tui-debug-redraw") launchEnv.PI_TUI_DEBUG_REDRAW = "1";
+    return promisify(execFile)(
       "/usr/bin/python3",
       [
         join(checkout, "tests/fixtures/multi-harness/pi/terminal.py"),
         root,
-        cli,
+        launchCli,
         process.execPath,
         id,
         selected,
@@ -235,8 +327,9 @@ try {
         draft,
         run,
       ],
-      { cwd, env, timeout: 60_000 },
+      { cwd, env: launchEnv, timeout: 60_000 },
     );
+  };
   const noPublication = async () => {
     assert.equal((await SessionManager.list(cwd, dir)).length, 2);
     assert.deepEqual(await readFile(sourceFile), original);
@@ -310,9 +403,23 @@ try {
     }
     assert(!(await readdir(cwd)).includes("MODEL_SIDE_EFFECT"));
     await noPublication();
+    for (const run of [
+      "wrong-version-package-dir",
+      "fake-suffix-cli",
+      "env-tui-write-log",
+      "env-tui-debug",
+      "env-tui-debug-redraw",
+    ]) {
+      await terminal(run);
+      await noPublication();
+    }
+    assert.doesNotMatch(
+      await readFile(join(root, "tui-write.log"), "utf8"),
+      /Wash legal cut|Wash workspace review|Wash plan/,
+    );
     success = true;
     console.log(
-      `Pi 1.6.0/macOS installed preview: exact review, local manual copy, stale copy closure, resize, limits, release hold, OSC 7501 privacy, Ctrl+G refusal, unsupported cut and tiny terminal PASS${manualOnly ? "" : "; model-only PASS"}; publication disabled`,
+      `Pi 1.6.0/macOS installed preview: exact review, local manual copy, stale copy closure, resize, correction limits, release hold, OSC 7501 privacy, Ctrl+G refusal, unsupported cut and tiny terminal PASS${manualOnly ? "" : "; model-only PASS"}; publication disabled`,
     );
   } else {
     for (const run of ["preview-only", "tiny"]) await terminal(run);

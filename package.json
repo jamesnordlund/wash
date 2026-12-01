@@ -1,6 +1,6 @@
 {
   "name": "wash-session",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "private": true,
   "description": "Pre-alpha session preview for Claude Code and Pi; optional manual handoff for Codex.",
   "keywords": [

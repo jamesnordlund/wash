@@ -396,7 +396,63 @@ try {
     { querySource: { type: "sdk" } },
   ];
   const cases = [
+    ...[2, 20, 13, 24].flatMap((recordIndex) =>
+      ["version", "entrypoint"].flatMap((field) =>
+        [
+          undefined,
+          field === "version" ? "2.1.331" : "cli",
+          { value: "PRIVATE_RECORD" },
+          field === "version" ? "9.9.9-PRIVATE_RECORD" : "PRIVATE_RECORD",
+        ].map((value) => [
+          mutate(recordIndex, { [field]: value }),
+          new RegExp(`record ${recordIndex + 1}: unsupported Claude Code saved-record profile`),
+        ]),
+      ),
+    ),
     [mutate(3, { attachment: { type: "PRIVATE_RECORD" } }), /unrecognized attachment/],
+    [
+      jsonl(
+        rows
+          .filter((_, index) => index !== 3)
+          .map((row) =>
+            row.parentUuid === rows[3].uuid ? { ...row, parentUuid: rows[3].parentUuid } : row,
+          ),
+      ),
+      /missing or ambiguous linked environment profile/,
+    ],
+    [
+      jsonl(
+        rows.flatMap((row, index) => {
+          if (index === 3)
+            return [
+              row,
+              {
+                ...row,
+                uuid: "10000000-0000-4000-8000-000000000104",
+                parentUuid: row.uuid,
+              },
+            ];
+          return index === 4
+            ? [{ ...row, parentUuid: "10000000-0000-4000-8000-000000000104" }]
+            : [row];
+        }),
+      ),
+      /missing or ambiguous linked environment profile/,
+    ],
+    [mutate(3, { sessionId: decoyId }), /ambiguous session identity/],
+    [mutate(3, { cwd: home }), /ambiguous workspace/],
+    [mutate(3, { version: "2.1.331" }), /unrecognized attachment/],
+    [mutate(3, { entrypoint: "cli" }), /unrecognized attachment/],
+    [mutate(3, { parentUuid: assistant.uuid }), /ambiguous.*chain/],
+    ...[undefined, { value: "PRIVATE_RECORD" }, "linux-PRIVATE_RECORD"].map((platform) => [
+      mutate(3, {
+        attachment: {
+          ...rows[3].attachment,
+          snapshot: { ...rows[3].attachment.snapshot, platform },
+        },
+      }),
+      /unrecognized attachment/,
+    ]),
     [
       mutate(3, {
         attachment: {

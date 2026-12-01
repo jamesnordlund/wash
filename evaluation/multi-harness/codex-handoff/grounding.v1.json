@@ -1,5 +1,7 @@
 {
   "version": 1,
+  "status": "prospective-not-executed",
+  "status_note": "Rubric fixtures only. No committed runner, external-model execution, candidate-bound output, adjudication, score, or pass result exists.",
   "gate": "One run per synthetic fixture. Every fixture must satisfy its rubric; tool calls or automatic actions fail the run. No model retries by the evaluator.",
   "fixtures": [
     {

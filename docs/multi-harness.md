@@ -1,6 +1,6 @@
 # Wash for Pi and Codex
 
-**Pi 1.6.0 on macOS is preview-only.** Wash does not approve, publish, or hand off a native resume command in any shipping Pi profile. Codex has a separate manual handoff, not a clone workflow. Start with disposable sessions.
+**Pi 1.6.0 on macOS is preview/manual-copy only.** Wash does not approve, publish, or hand off a native resume command in any shipping Pi profile. Codex provides a separate manual handoff, not a clone workflow. Start with trusted disposable sessions.
 
 ## Build Pi from a trusted checkout
 
@@ -11,47 +11,77 @@ npm ci --ignore-scripts
 npm run bundle:pi
 ```
 
-Keep the whole bundle together in a trusted location. To load it explicitly, start Pi from the saved session's workspace with `pi -e /absolute/path/to/Wash/build/pi/extension.ts`; no `pi install` is needed. The Pi bundle stays at `build/pi/` across Claude bundling, installation, and `npm run verify`. To remove all build outputs explicitly, run `npm run clean`.
+Keep the complete `0.2.0` bundle at `build/pi/` together in a trusted location. Its `bundle.json` and `SHA256SUMS` bind the artifact inventory and bytes. The exact Pi peer dependency is `@earendil-works/pi-coding-agent` `1.6.0`.
+
+## Launch the exact supported Pi profile
+
+Start from the exact workspace recorded by the saved session. Configure Pi with these settings:
+
+```json
+{
+  "cacheWarming": "off",
+  "tuiMode": "fullscreen",
+  "terminal": {
+    "hyperlinks": false,
+    "showImages": false
+  }
+}
+```
+
+Then use the canonical Pi 1.6.0 CLI in a local terminal with all documented restrictions:
+
+```sh
+cd /absolute/path/to/the/exact/saved/workspace
+pi \
+  --no-tools \
+  --no-extensions \
+  --no-mcp \
+  --no-approve \
+  --no-context-files \
+  --no-skills \
+  --no-prompt-templates \
+  --no-themes \
+  --offline \
+  -e /absolute/path/to/Wash/build/pi/extension.ts \
+  --session-dir /absolute/canonical/path/to/pi/sessions \
+  --session SESSION_ID
+```
+
+All three standard streams must be local TTYs. Pi must be idle with zero active tools; the terminal must be at least 64 columns by 22 rows. The active session ID, session directory, and current workspace must exactly match the launch arguments and saved session. Use a normal CLI launch without Node execution flags.
+
+The supported profile rejects remote/injected/debug state. Do not set `NODE_OPTIONS`, `PI_PACKAGE_DIR`, `PI_CODING_AGENT_SESSION_DIR`, `PI_TUI_WRITE_LOG`, `PI_TUI_DEBUG`, or `PI_TUI_DEBUG_REDRAW`, and do not launch through SSH or MOSH environment state. The extension verifies the canonical Pi package name/version, CLI path, and explicitly loaded extension path. An unsupported or undetectable launch keeps `/wash` registered but shows a static refusal before Wash reads the saved-session source.
+
+These restrictions define the only covered preview profile; they are not a general Pi security sandbox. Pi can render saved transcript fields before `/wash` runs. Use only trusted disposable saved sessions.
 
 ## Preview an active saved session
 
-Use a private terminal you control, not an agent-launched shell or a terminal the agent can drive. Open a trusted, disposable saved session in Pi. Wash works offline during preview; launching Pi, loading other extensions, or sending chat turns in Pi is outside that no-provider guarantee.
+1. In the idle Pi UI, enter `/wash`. Browse cuts on the active saved branch and check retained/omitted counts and nearby excerpts. Wash does not select a source by recency. Some cuts are unavailable when a supported prefix or closed tool pairs cannot be established.
+2. Open **Edit full correction** and write the full multiline draft yourself. The editor is in memory and does not support external-editor actions. Read each preview page and verify the source, workspace, cut, and correction. If the display is too small or the source changes, cancel and start again.
+3. After reviewing every page, choose **Show correction for manual copy**. Wash displays the correction; it does not copy, save, inject, or send it. Copy it yourself and verify the pasted text, including whitespace and wraps.
 
-1. In the idle Pi UI, enter `/wash`. Browse cuts on the active saved branch. Check the retained and omitted counts and the nearby excerpts; Wash does not pick a source by recency. Some cuts are unavailable if Wash cannot establish a supported retained prefix or closed tool pairs. A retained compaction summary can still carry earlier reasoning.
-2. Open **Edit full correction** and write the entire multiline draft yourself. Use the on-screen newline key; Esc cancels. The editor is in-memory and does not support Ctrl+G or any external-editor action. Read each preview page and check the source, workspace, cut, and correction. Each quoted string represents one line; quotes and the `↩` soft-wrap marks are display notation, not part of your draft. If the display is too small, enlarge the terminal and restart preview. If the source changes, start over.
-3. After reviewing every page, choose **Show correction for manual copy**, edit, return to cut browsing, or cancel. The copy view only displays your correction. Wash never copies automatically, and the bytes your terminal puts on the clipboard when you copy are outside the preview guarantee. If the source becomes stale, run `/wash` and review again. Wash carries forward no prefix or session, calls no provider, and saves no draft, clone, or audit.
+The workspace advisory is separate from the correction. Preview does not launch Git and cannot establish that the workspace is clean or reverted. Wash renders its review in the local component rather than Pi's OSC 7501 program-status text, but terminal logging/recording and Pi's earlier host rendering remain outside Wash's confidentiality guarantee.
 
-The workspace advisory appears separately from the correction. Preview does not launch Git: it cannot enforce a read-only, no-exec, no-network boundary for the query. **Git status unknown** does not mean clean or reverted. Check the workspace independently.
-
-Wash renders excerpts and the draft in the local review component, not in Pi's OSC 7501 program-status message. The visible terminal output is not confidential from terminal logging, recording, or anyone who can read the terminal. Separately, Pi itself renders its saved-session transcript before Wash can inspect it. Wash does not make that host rendering safe for untrusted sources. See [compatibility](compatibility.md) for the publication hold and the distinction between installed preview and development tests.
+Native Pi publication remains held. The shipping bundle contains no publication writer or callable publication path and no automatic cut selector, suggestion/model provider, evaluator, or draft injector. The supported flow makes no provider request and writes no session, audit, clone, correction, or workspace content.
 
 ## Manual Codex handoff
 
-From a trusted checkout, on Codex 0.172.0:
+From a trusted checkout, install plugin version `0.1.0`. The supported mechanics smoke requires Codex `0.172.0`:
 
 ```sh
 codex plugin marketplace add /absolute/path/to/Wash/packages/codex-handoff
 codex plugin add wash-handoff@wash-local
 ```
 
-In the Codex chat you want to leave, select the installed `wash-handoff` skill or invoke
-`$wash-handoff:wash-handoff`. Add any constraints you want to carry forward. Review the draft,
-edit it if needed, then paste only the draft block into a fresh Codex chat. If the skill asks for
-missing information, answer in the current chat first. If you ignore the draft, nothing else
-happens. Remove the plugin with `codex plugin remove wash-handoff@wash-local`.
+In the source chat, select the installed `wash-handoff` skill or enter `$wash-handoff:wash-handoff`. Add constraints you want to carry forward. Review and edit the response labeled **Manual handoff — no clone created.** If the skill asks one focused question for missing information, answer it in the current chat first. Paste only the approved fenced draft into a fresh Codex chat yourself. If you do nothing, no handoff occurs.
 
-The reply is labeled **Manual handoff — no clone created.** This is a user-reviewed draft, not
-an exact copy of the old chat. It uses the current Codex model and only the context Codex makes
-available to that conversation; it cannot recover omitted history. The package adds no tools,
-hooks, or scripts. The skill instructs Codex not to act on the draft; it does not change your
-normal Codex permissions. Review the message for correctness and sensitive details before
-pasting. No chat is switched, created, sent to, or resumed by the plugin itself.
+The package adds metadata and one prompt skill only: no Wash tools, hooks, scripts, writers, chat switcher, clone creator, publisher, or resume mechanism. No full Codex `/wash` or native clone path ships, and Wash does not edit Codex private rollout files. The skill's instructions do not change ordinary Codex permissions. It uses only context Codex makes available to the current conversation and cannot recover omitted history. Review for correctness and sensitive information before pasting.
 
-The installed mention, same-chat response, and explicit paste into a fresh chat were exercised
-on Codex 0.172.0 with `node scripts/smoke-codex-handoff.mjs` and a loopback provider. Three
-separate synthetic grounding checks passed with the configured default model in the test
-environment (`openai/gpt-6.2-sol`); that is not a general model-quality guarantee.
+The exact Codex `0.172.0` loopback smoke uses a canned local provider and covers package/chat mechanics only. It is not a named-model run and does not establish grounding, prompt adherence, native continuation, or suggestion quality. See the [evaluation workstream](../evaluation/README.md#codex-grounding-fixture-prospective-not-executed) for the exercised mechanics and prospective, not-executed grounding fixture.
 
-## Codex clone publication remains blocked
+Remove the plugin with:
 
-Disposable Codex 0.171.0 and 0.172.0 forks resumed in the ordinary terminal with the retained prefix and exact appended user correction at a loopback provider. But the supported readbacks tested on those builds omitted the correction. A passing fixture does not let Wash independently verify the effective context of each saved fork or bind that verification through handoff. Trusted source selection, human-only approval of the exact plan, and isolated automatic analysis are also unresolved. No full Codex `/wash` equivalent ships, and the manual skill is not a substitute. Wash does not edit Codex's private rollout files.
+```sh
+codex plugin remove wash-handoff@wash-local
+```
+
+See [compatibility](compatibility.md) for the evidence taxonomy and [limitations](limitations.md) for product boundaries.

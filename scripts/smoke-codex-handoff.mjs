@@ -176,6 +176,8 @@ try {
     (await codex("exec", "--json", "--skip-git-repo-check", "resume", source.id, mention)).stdout,
   );
   assert.equal(handoff.id, source.id);
+  assert.equal(handoff.reply.split("\n")[0], "Manual handoff — no clone created.");
+  assert(handoff.reply.includes("Review and paste this into a fresh Codex chat yourself."));
   assert(handoff.reply.includes(`\`\`\`text\n${draft}\n\`\`\``));
   assert.equal(requests.length, 2);
   assert(JSON.stringify(requests[1].input).includes("Draft a corrective user message using only"));

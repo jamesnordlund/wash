@@ -1,12 +1,13 @@
 import {
   getAgentDir,
+  getPackageDir,
   SessionManager,
   VERSION,
   type ExtensionAPI,
   type FileEntry,
 } from "@earendil-works/pi-coding-agent";
-import { realpathSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runPiWash, type PiCommand } from "./runtime/pi/command.js";
 import { snapshotSession } from "./runtime/pi/session.js";
@@ -18,7 +19,7 @@ const operatorPublicationCleared = false;
 const inMemory = (cwd: string, entries: unknown[]) =>
   SessionManager.inMemory(cwd, undefined, entries as FileEntry[]);
 
-function restrictedLaunch() {
+function supportedPreviewLaunch() {
   if (
     VERSION !== "1.6.0" ||
     process.platform !== "darwin" ||
@@ -27,9 +28,14 @@ function restrictedLaunch() {
     !process.stderr.isTTY ||
     process.execArgv.length ||
     process.env.NODE_OPTIONS ||
+    ["PI_PACKAGE_DIR", "PI_TUI_WRITE_LOG", "PI_TUI_DEBUG", "PI_TUI_DEBUG_REDRAW"].some((name) =>
+      Object.hasOwn(process.env, name),
+    ) ||
     process.env.PI_CODING_AGENT_SESSION_DIR ||
+    process.env.SSH_CLIENT ||
     process.env.SSH_CONNECTION ||
-    process.env.SSH_TTY
+    process.env.SSH_TTY ||
+    process.env.MOSH_CONNECTION
   )
     return;
   const required = new Set([
@@ -67,9 +73,17 @@ function restrictedLaunch() {
   )
     return;
   try {
-    // Only the installed Node CLI and exactly this explicitly loaded extension file.
+    const packageRoot = realpathSync(getPackageDir());
+    const metadata = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as {
+      name?: unknown;
+      version?: unknown;
+    };
     if (
-      !realpathSync(process.argv[1]!).endsWith("/dist/bundle/cli.js") ||
+      metadata.name !== "@earendil-works/pi-coding-agent" ||
+      metadata.version !== "1.6.0" ||
+      metadata.version !== VERSION ||
+      realpathSync(process.argv[1]!) !==
+        realpathSync(join(packageRoot, "dist", "bundle", "cli.js")) ||
       realpathSync(extension) !== realpathSync(fileURLToPath(import.meta.url))
     )
       return;
@@ -80,33 +94,39 @@ function restrictedLaunch() {
 }
 
 export default function wash(pi: ExtensionAPI) {
-  const launch = operatorPublicationCleared ? restrictedLaunch() : undefined;
   let armedRevision: string | undefined;
   let disarmed = false;
   let running: AbortController | undefined;
-  const matches = (ctx: Pick<PiCommand, "mode" | "hasUI" | "sessionManager" | "cwd">) => {
-    if (
-      !launch ||
-      ctx.mode !== "tui" ||
-      !ctx.hasUI ||
-      !process.stdin.isTTY ||
-      !process.stdout.isTTY ||
-      !process.stderr.isTTY ||
-      process.stdin.readableEnded ||
-      process.stdin.destroyed ||
-      process.stdout.destroyed ||
-      pi.getActiveTools().length !== 0
-    )
-      return false;
-    const settings = pi.getSettings();
-    if (
-      settings.cacheWarming !== "off" ||
-      (settings.tuiMode ?? "fullscreen") !== "fullscreen" ||
-      settings.terminal?.hyperlinks !== false ||
-      settings.terminal.showImages !== false
-    )
-      return false;
+  const matches = (
+    ctx: Pick<PiCommand, "mode" | "hasUI" | "sessionManager" | "cwd" | "isIdle">,
+  ) => {
+    const launch = supportedPreviewLaunch();
+    if (!launch) return false;
     try {
+      if (
+        ctx.mode !== "tui" ||
+        ctx.hasUI !== true ||
+        !ctx.isIdle() ||
+        process.stdin.readableEnded ||
+        process.stdin.destroyed ||
+        process.stdout.destroyed ||
+        process.stderr.destroyed
+      )
+        return false;
+      const tools = pi.getActiveTools();
+      if (!Array.isArray(tools) || tools.length !== 0) return false;
+      const settings = pi.getSettings();
+      if (
+        settings.cacheWarming !== "off" ||
+        settings.tuiMode !== "fullscreen" ||
+        settings.terminal?.hyperlinks !== false ||
+        settings.terminal?.showImages !== false ||
+        !Number.isSafeInteger(process.stdout.columns) ||
+        !Number.isSafeInteger(process.stdout.rows) ||
+        process.stdout.columns! < 64 ||
+        process.stdout.rows! < 22
+      )
+        return false;
       return (
         ctx.sessionManager.getSessionId() === launch.session &&
         ctx.sessionManager.getSessionDir() === launch.directory &&
@@ -118,7 +138,8 @@ export default function wash(pi: ExtensionAPI) {
     }
   };
   pi.on("session_start", async (event, ctx) => {
-    if (event.reason !== "startup" || disarmed || !matches(ctx)) return;
+    if (!operatorPublicationCleared || event.reason !== "startup" || disarmed || !matches(ctx))
+      return;
     try {
       const startup = await snapshotSession(ctx.sessionManager, ctx.cwd, inMemory);
       if (!startup.publicationRefusal && !disarmed && matches(ctx))
@@ -139,6 +160,13 @@ export default function wash(pi: ExtensionAPI) {
   pi.registerCommand("wash", {
     description: "Offline cut and correction preview for the active saved Pi session",
     handler: async (args, ctx) => {
+      if (!matches(ctx)) {
+        ctx.ui.notify(
+          "Relaunch with Pi 1.6.0 on macOS in a local offline fullscreen TUI using all documented restricted flags.",
+          "warning",
+        );
+        return;
+      }
       if (running) {
         ctx.ui.notify("Wash is already in progress", "warning");
         return;
