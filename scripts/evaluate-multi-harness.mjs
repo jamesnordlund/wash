@@ -52,12 +52,25 @@ function syntheticSnapshot(fixture) {
             role: "assistant",
             content: [
               { type: "text", text: content },
-              { type: "toolCall", id },
+              { type: "toolCall", id, name: "read" },
             ],
+            stopReason: "toolUse",
           }
         : role === "tool"
-          ? { role: "toolResult", content, toolCallId: parentId, isError }
-          : { role, content };
+          ? {
+              role: "toolResult",
+              content,
+              toolCallId: parentId,
+              toolName: "read",
+              isError,
+            }
+          : role === "assistant"
+            ? {
+                role,
+                content: [{ type: "text", text: content }],
+                stopReason: "stop",
+              }
+            : { role, content };
     return { id, parentId, type: "message", message };
   });
   const leaf = branch.at(-1).id;
