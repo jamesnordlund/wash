@@ -50,9 +50,12 @@ function observeToolMessage(
     );
   }
   if (pending.size) return false;
-  if (message.role === "assistant" && Array.isArray(message.content)) {
+  if (message.role === "assistant") {
+    if (!Array.isArray(message.content)) return false;
+    let hasToolCall = false;
     for (const part of message.content) {
       if (part?.type !== "toolCall") continue;
+      hasToolCall = true;
       // Only native tool-use turns are supported. Provider transforms can discard
       // aborted/errored assistant calls even when SessionManager preserves them.
       if (
@@ -67,6 +70,7 @@ function observeToolMessage(
       seenCalls.add(part.id);
       pending.set(part.id, part.name);
     }
+    return hasToolCall || message.stopReason === "stop";
   }
   return true;
 }

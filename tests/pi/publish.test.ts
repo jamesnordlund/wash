@@ -54,7 +54,11 @@ async function fixture() {
       id: "a1",
       parentId: "u1",
       type: "message",
-      message: { role: "assistant", content: "Retained answer" },
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: "Retained answer" }],
+        stopReason: "stop",
+      },
     },
     {
       id: "u2",

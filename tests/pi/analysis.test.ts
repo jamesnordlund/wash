@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { analyzePi, piAnalysisView, prefixAt } from "../../src/pi/analysis.js";
 import { detectSignals } from "../../src/analyzer/signals.js";
 import { layoutRows, previewPages } from "../../src/pi/command.js";
-import { legalCuts } from "../../src/pi/native-context.js";
+import { legalCuts, textOf } from "../../src/pi/native-context.js";
 import type { PiEntry, PiSession, Snapshot } from "../../src/pi/session.js";
 import { generateTail } from "../../src/replacement-tail/index.js";
 import { cleanClause } from "../replacement-tail/helpers.js";
@@ -23,7 +23,11 @@ function sourceFixture(
       id: "a1",
       parentId: "u1",
       type: "message",
-      message: { role: "assistant", content: [{ type: "text", text: "Parser works." }] },
+      message: {
+        role: "assistant",
+        stopReason: "stop",
+        content: [{ type: "text", text: "Parser works." }],
+      },
     },
     {
       id: "a2",
@@ -46,7 +50,11 @@ function sourceFixture(
       id: "bad",
       parentId: "edit",
       type: "message",
-      message: { role: "assistant", content: "We should rewrite the parser from scratch." },
+      message: {
+        role: "assistant",
+        stopReason: "stop",
+        content: [{ type: "text", text: "We should rewrite the parser from scratch." }],
+      },
     },
     { id: "wash", parentId: "bad", type: "message", message: { role: "user", content: "/wash" } },
     { id: "later", parentId: "wash", type: "context_edit", targetId: "u1" },
@@ -80,7 +88,13 @@ function sourceFixture(
               entry.id === "u1" && leaf === "later"
                 ? { ...entry.message, content: "POST_INVOCATION" }
                 : entry.id === targetId && hasEdit
-                  ? { ...entry.message, content: edited }
+                  ? {
+                      ...entry.message,
+                      content:
+                        entry.message.role === "assistant"
+                          ? [{ type: "text", text: edited }]
+                          : edited,
+                    }
                   : entry.message,
             ]
           : [],
@@ -135,7 +149,9 @@ describe("Pi analysis and review policy", () => {
     expect(view.records[index]).toMatchObject({ role: "context", text, projectionGap: true });
     expect(view.records[index]?.directText).toBeUndefined();
     expect(
-      prefixAt(snapshot, view, "edit").context.messages.some(({ content }) => content === text),
+      prefixAt(snapshot, view, "edit").context.messages.some(
+        ({ content }) => textOf(content) === text,
+      ),
     ).toBe(true);
     const { proposal } = await analyzePi(view, undefined, true, signal);
     expect(proposal.testResults).not.toContainEqual(
@@ -215,12 +231,94 @@ describe("Pi analysis and review policy", () => {
     },
   );
 
+  it("accepts complete no-tool and closed multi-call tool-use assistant states", () => {
+    const snapshot = sourceFixture();
+    const branch = snapshot.source.getBranch("t1");
+    expect(legalCuts(branch).map(({ id }) => id)).toEqual(["u1", "a1", "t1"]);
+    expect(
+      prefixAt(snapshot, { legalCuts: legalCuts(branch) }, "a1").context.messages,
+    ).toHaveLength(2);
+    expect(
+      prefixAt(snapshot, { legalCuts: legalCuts(branch) }, "t1").context.messages,
+    ).toHaveLength(4);
+
+    const call = {
+      ...branch[2]!,
+      message: {
+        ...branch[2]!.message!,
+        content: [
+          { type: "toolCall", id: "call-1", name: "read" },
+          { type: "toolCall", id: "call-2", name: "read" },
+        ],
+      },
+    };
+    const firstResult = { ...branch[3]!, parentId: call.id };
+    const secondResult = {
+      ...branch[3]!,
+      id: "t2",
+      parentId: firstResult.id,
+      message: { ...branch[3]!.message!, toolCallId: "call-2" },
+    };
+    expect(legalCuts([branch[0]!, branch[1]!, call, firstResult, secondResult])).toEqual([
+      { index: 0, id: "u1" },
+      { index: 1, id: "a1" },
+      { index: 4, id: "t2" },
+    ]);
+  });
+
+  it.each([
+    ["non-array content", { content: "Parser works.", stopReason: "stop" }],
+    ["missing stop reason", { stopReason: undefined }],
+    ["unknown stop reason", { stopReason: "unknown" }],
+    ["pending", { stopReason: "pending" }],
+    ["length", { stopReason: "length" }],
+    ["error", { stopReason: "error" }],
+    ["aborted", { stopReason: "aborted" }],
+    ["deferred", { stopReason: "deferred" }],
+    ["toolUse without a call", { stopReason: "toolUse" }],
+  ])("rejects no-tool assistant state with %s in raw and effective context", (_kind, patch) => {
+    const snapshot = sourceFixture();
+    const branch = snapshot.source.getBranch("t1");
+    const bad = branch.map((entry, index) =>
+      index === 1 ? { ...entry, message: { ...entry.message!, ...patch } } : entry,
+    );
+    expect(legalCuts(bad).map(({ id }) => id)).toEqual(["u1"]);
+
+    const native = snapshot.source.buildSessionContext.bind(snapshot.source);
+    snapshot.source.buildSessionContext = () => {
+      const context = native();
+      return {
+        ...context,
+        messages: context.messages.map((message, index) =>
+          index === 1 ? { ...message, ...patch } : message,
+        ),
+      };
+    };
+    expect(() => prefixAt(snapshot, { legalCuts: legalCuts(branch) }, "a1")).toThrow(
+      /incomplete tool pair/,
+    );
+    expect(snapshot.source.getLeafId()).toBe(snapshot.leaf);
+  });
+
   it.each([
     ["result ID", 3, { toolCallId: "wrong" }],
     ["tool name", 3, { toolName: "wrong" }],
     ["missing result status", 3, { isError: undefined }],
+    ["stop with a call", 2, { stopReason: "stop" }],
     ["errored call", 2, { stopReason: "error" }],
     ["aborted call", 2, { stopReason: "aborted" }],
+    ["empty call ID", 2, { content: [{ type: "toolCall", id: "", name: "read" }] }],
+    ["empty call name", 2, { content: [{ type: "toolCall", id: "call-1", name: "" }] }],
+    [
+      "duplicate call ID",
+      2,
+      {
+        content: [
+          { type: "toolCall", id: "call-1", name: "read" },
+          { type: "toolCall", id: "call-1", name: "read" },
+        ],
+      },
+    ],
   ])(
     "rejects a non-native pair with %s in both raw and effective context",
     (_kind, index, patch) => {
