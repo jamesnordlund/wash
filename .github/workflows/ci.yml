@@ -50,17 +50,125 @@ jobs:
           set -euo pipefail
           pi_dir="$(mktemp -d "${RUNNER_TEMP}/wash-pi-ci.XXXXXX")"
           trap 'rm -rf -- "$pi_dir"' EXIT
+          umask 077
           mkdir "$pi_dir/home"
+          npm_user_config="$pi_dir/npm-user.conf"
+          npm_global_config="$pi_dir/npm-global.conf"
+          : >"$npm_user_config"
+          : >"$npm_global_config"
+          npm_version="$(
+            cd "$pi_dir"
+            env -i PATH="$PATH" HOME="$pi_dir/home" \
+              npm_config_userconfig="$npm_user_config" \
+              npm_config_globalconfig="$npm_global_config" npm --version
+          )"
+          npm_major="${npm_version%%.*}"
+          printf 'Isolated npm major: %s\n' "$npm_major"
+          resolved_user_config="$(
+            cd "$pi_dir"
+            env -i PATH="$PATH" HOME="$pi_dir/home" \
+              npm_config_userconfig="$npm_user_config" \
+              npm_config_globalconfig="$npm_global_config" npm config get userconfig
+          )"
+          resolved_global_config="$(
+            cd "$pi_dir"
+            env -i PATH="$PATH" HOME="$pi_dir/home" \
+              npm_config_userconfig="$npm_user_config" \
+              npm_config_globalconfig="$npm_global_config" npm config get globalconfig
+          )"
+          config_probe='
+          const fs = require("node:fs");
+          const [
+            mode,
+            userConfig,
+            globalConfig,
+            resolvedUserConfig,
+            resolvedGlobalConfig,
+            initialUserIdentity,
+            initialGlobalIdentity,
+          ] = process.argv.slice(1);
+          try {
+            const userLstat = fs.lstatSync(userConfig, { bigint: true });
+            const globalLstat = fs.lstatSync(globalConfig, { bigint: true });
+            const userStat = fs.statSync(userConfig, { bigint: true });
+            const globalStat = fs.statSync(globalConfig, { bigint: true });
+            const userCanonical = fs.realpathSync(userConfig);
+            const globalCanonical = fs.realpathSync(globalConfig);
+            const userIdentity = `${userStat.dev}:${userStat.ino}`;
+            const globalIdentity = `${globalStat.dev}:${globalStat.ino}`;
+            if (
+              (mode !== "capture" && mode !== "verify") ||
+              !userLstat.isFile() ||
+              !globalLstat.isFile() ||
+              userStat.size !== 0n ||
+              globalStat.size !== 0n ||
+              userStat.nlink !== 1n ||
+              globalStat.nlink !== 1n ||
+              (userStat.mode & 0o077n) !== 0n ||
+              (globalStat.mode & 0o077n) !== 0n ||
+              userCanonical === globalCanonical ||
+              userCanonical !== fs.realpathSync(resolvedUserConfig) ||
+              globalCanonical !== fs.realpathSync(resolvedGlobalConfig) ||
+              (userStat.dev === globalStat.dev && userStat.ino === globalStat.ino) ||
+              (mode === "verify" &&
+                (userIdentity !== initialUserIdentity ||
+                  globalIdentity !== initialGlobalIdentity))
+            ) {
+              process.exit(1);
+            }
+            if (mode === "capture") {
+              process.stdout.write(`${userIdentity}\t${globalIdentity}`);
+            }
+          } catch {
+            process.exit(1);
+          }
+          '
+          config_identities="$(
+            cd "$pi_dir"
+            env -i PATH="$PATH" HOME="$pi_dir/home" \
+              npm_config_userconfig="$npm_user_config" \
+              npm_config_globalconfig="$npm_global_config" \
+              node -e "$config_probe" capture \
+              "$npm_user_config" "$npm_global_config" \
+              "$resolved_user_config" "$resolved_global_config"
+          )"
+          IFS=$'\t' read -r npm_user_identity npm_global_identity <<<"$config_identities"
+          [ -n "$npm_user_identity" ]
+          [ -n "$npm_global_identity" ]
           (
             cd "$pi_dir"
             env -i PATH="$PATH" HOME="$pi_dir/home" \
-              npm_config_userconfig=/dev/null npm_config_globalconfig=/dev/null \
+              npm_config_userconfig="$npm_user_config" \
+              npm_config_globalconfig="$npm_global_config" \
               npm install --prefix "$pi_dir" --ignore-scripts --no-audit --no-fund \
               @earendil-works/pi-coding-agent@1.6.0
           )
           env -i PATH="$PATH" HOME="$pi_dir/home" \
+            npm_config_userconfig="$npm_user_config" \
+            npm_config_globalconfig="$npm_global_config" \
             npm run smoke:build-isolation -- "$pi_dir/node_modules/@earendil-works/pi-coding-agent" --launch-only
           env -i PATH="$PATH" HOME="$pi_dir/home" WASH_SMOKE_TEMP="$pi_dir" \
+            npm_config_userconfig="$npm_user_config" \
+            npm_config_globalconfig="$npm_global_config" \
             node scripts/smoke-pi.mjs "$pi_dir/node_modules/@earendil-works/pi-coding-agent"
+          final_resolved_user_config="$(
+            cd "$pi_dir"
+            env -i PATH="$PATH" HOME="$pi_dir/home" \
+              npm_config_userconfig="$npm_user_config" \
+              npm_config_globalconfig="$npm_global_config" npm config get userconfig
+          )"
+          final_resolved_global_config="$(
+            cd "$pi_dir"
+            env -i PATH="$PATH" HOME="$pi_dir/home" \
+              npm_config_userconfig="$npm_user_config" \
+              npm_config_globalconfig="$npm_global_config" npm config get globalconfig
+          )"
+          env -i PATH="$PATH" HOME="$pi_dir/home" \
+            npm_config_userconfig="$npm_user_config" \
+            npm_config_globalconfig="$npm_global_config" \
+            node -e "$config_probe" verify \
+            "$npm_user_config" "$npm_global_config" \
+            "$final_resolved_user_config" "$final_resolved_global_config" \
+            "$npm_user_identity" "$npm_global_identity"
       - name: Audit dependencies
         run: npm audit --audit-level=high
