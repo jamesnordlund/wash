@@ -4,6 +4,7 @@ import {
   mkdir,
   readdir,
   readFile,
+  realpath,
   stat,
   symlink,
   utimes,
@@ -139,9 +140,9 @@ describe("run pipeline end-to-end (happy path)", () => {
     restore();
 
     expect(code).toBe(0);
-    expect(
-      deps.lines.filter((line) => line === `project-root: ${projectRoot} (explicit)`),
-    ).toHaveLength(2);
+    expect(deps.lines.filter((line) => line.endsWith(" (explicit)"))).toEqual(
+      Array(2).fill(`project-root: ${await realpath(projectRoot)} (explicit)`),
+    );
     await expect(stat(join(projectRoot, ".claude", "washes"))).resolves.toBeTruthy();
     await expect(stat(join(invocationCwd, ".claude"))).rejects.toMatchObject({ code: "ENOENT" });
 
@@ -227,7 +228,7 @@ describe("run pipeline end-to-end (happy path)", () => {
     restore();
 
     expect(code).toBe(0);
-    expect(deps.lines).toContain(`project-root: ${projectRoot} (git top-level)`);
+    expect(deps.lines).toContain(`project-root: ${await realpath(projectRoot)} (git top-level)`);
     await expect(stat(join(projectRoot, ".claude", "washes"))).resolves.toBeTruthy();
     await expect(stat(join(realNested, ".claude"))).rejects.toMatchObject({ code: "ENOENT" });
 

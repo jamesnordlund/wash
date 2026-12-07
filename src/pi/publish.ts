@@ -233,6 +233,8 @@ export async function finishPiWash(input: {
   const { snapshot, prefix, plan, open, agentDir, assertCurrent } = input;
   if (snapshot.publicationRefusal)
     throw new Error(`Wash preview only: ${snapshot.publicationRefusal}`);
+  if (process.platform === "win32" || typeof process.getuid !== "function")
+    throw new Error("Wash publication requires POSIX ownership evidence");
   const approval = input.consumeApproval(plan);
   if (
     !approval ||

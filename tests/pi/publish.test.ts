@@ -399,19 +399,70 @@ describe("development-only Pi publication module", () => {
     },
   );
 
-  it.skipIf(process.platform !== "win32")(
-    "refuses publication when POSIX ownership evidence is unavailable on Windows",
-    async () => {
-      const f = await fixture();
-      await expect(finishPiWash(f.input)).rejects.toThrow(
-        /Pi candidate is not a private regular file/,
-      );
-      expect(await readdir(f.sessionDir)).toEqual([basename(f.sourcePath)]);
-      expect(await readdir(f.stageRoot)).toEqual([]);
-      await expect(readdir(f.auditDir)).rejects.toMatchObject({ code: "ENOENT" });
-      expect(commitNativeSuccessAudit).not.toHaveBeenCalled();
-      expect(f.cleanupWarning).not.toHaveBeenCalled();
-      expect(await readFile(f.sourcePath, "utf8")).toBe(f.original);
-    },
-  );
+  it("refuses publication before artifacts when POSIX ownership evidence is unavailable", async () => {
+    const f = await fixture();
+    const existing = await fixture();
+    const existingStage = join(existing.stageRoot, "keep-stage");
+    const stageSentinel = join(existingStage, "keep.txt");
+    const auditSentinel = join(existing.auditDir, "keep.txt");
+    const sessionSentinel = join(existing.sessionDir, "keep.jsonl");
+    await mkdir(existingStage, { recursive: true, mode: 0o700 });
+    await mkdir(existing.auditDir, { mode: 0o700 });
+    await writeFile(stageSentinel, "stage sentinel");
+    await writeFile(auditSentinel, "audit sentinel");
+    await writeFile(sessionSentinel, "session sentinel");
+    const agentBefore = (await readdir(existing.agentDir)).sort();
+    const stageBefore = (await readdir(existing.stageRoot)).sort();
+    const existingStageBefore = (await readdir(existingStage)).sort();
+    const auditBefore = (await readdir(existing.auditDir)).sort();
+    const sessionBefore = (await readdir(existing.sessionDir)).sort();
+    const stageBytes = await readFile(stageSentinel);
+    const auditBytes = await readFile(auditSentinel);
+    const sessionBytes = await readFile(sessionSentinel);
+    const consumeApproval = vi.fn(f.input.consumeApproval);
+    const existingConsumeApproval = vi.fn(existing.input.consumeApproval);
+    const getuid = Object.getOwnPropertyDescriptor(process, "getuid");
+    if (process.platform !== "win32" && getuid)
+      Object.defineProperty(process, "getuid", { ...getuid, value: undefined });
+    try {
+      await expect(finishPiWash({ ...f.input, consumeApproval })).rejects.toMatchObject({
+        message: "Wash publication requires POSIX ownership evidence",
+      });
+      await expect(
+        finishPiWash({ ...existing.input, consumeApproval: existingConsumeApproval }),
+      ).rejects.toMatchObject({
+        message: "Wash publication requires POSIX ownership evidence",
+      });
+    } finally {
+      if (getuid) Object.defineProperty(process, "getuid", getuid);
+    }
+
+    expect(consumeApproval).not.toHaveBeenCalled();
+    expect(existingConsumeApproval).not.toHaveBeenCalled();
+    expect(resolvePrivateDirectory).not.toHaveBeenCalled();
+    expect(f.input.checkAuthority).not.toHaveBeenCalled();
+    expect(existing.input.checkAuthority).not.toHaveBeenCalled();
+    expect(commitNativeSuccessAudit).not.toHaveBeenCalled();
+    expect(f.cleanupWarning).not.toHaveBeenCalled();
+    expect(existing.cleanupWarning).not.toHaveBeenCalled();
+
+    expect(await readdir(f.agentDir)).toEqual([]);
+    await expect(readdir(f.stageRoot)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(readdir(f.auditDir)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readdir(f.sessionDir)).toEqual([basename(f.sourcePath)]);
+    await expect(lstat(join(f.sessionDir, "clone.jsonl"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(await readFile(f.sourcePath, "utf8")).toBe(f.original);
+
+    expect((await readdir(existing.agentDir)).sort()).toEqual(agentBefore);
+    expect((await readdir(existing.stageRoot)).sort()).toEqual(stageBefore);
+    expect((await readdir(existingStage)).sort()).toEqual(existingStageBefore);
+    expect((await readdir(existing.auditDir)).sort()).toEqual(auditBefore);
+    expect((await readdir(existing.sessionDir)).sort()).toEqual(sessionBefore);
+    expect(await readFile(stageSentinel)).toEqual(stageBytes);
+    expect(await readFile(auditSentinel)).toEqual(auditBytes);
+    expect(await readFile(sessionSentinel)).toEqual(sessionBytes);
+    expect(await readFile(existing.sourcePath, "utf8")).toBe(existing.original);
+  });
 });
