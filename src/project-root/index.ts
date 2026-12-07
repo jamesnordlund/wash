@@ -12,6 +12,7 @@ export interface ProjectRootResolution {
   root: string;
   source: ProjectRootSource;
   transcriptCwd: string | null;
+  sessionRoots: string[];
 }
 
 interface ResolveProjectRootInput {
@@ -34,21 +35,44 @@ async function canonicalDirectory(path: string): Promise<string | null> {
   }
 }
 
-function gitTopLevel(cwd: string): Promise<string | null> {
+function gitTopLevel(cwd: string): Promise<{ root: string; invocationRoot: string } | null> {
   return new Promise((resolveResult) => {
     execFile(
       "git",
-      ["rev-parse", "--show-toplevel"],
+      ["rev-parse", "--show-toplevel", "--show-prefix"],
       { cwd, timeout: GIT_TIMEOUT_MS, windowsHide: true },
       (error, stdout) => {
         if (error) {
           resolveResult(null);
           return;
         }
-        resolveResult(stdout.toString().trim() || null);
+        const lines = stdout
+          .toString()
+          .replace(/\r?\n$/, "")
+          .split(/\r?\n/);
+        const root = lines[0]?.trim();
+        if (!root) {
+          resolveResult(null);
+          return;
+        }
+        let invocationRoot = cwd;
+        const invocationDepth = (lines[1] ?? "").split("/").filter(Boolean).length;
+        for (let depth = 0; depth < invocationDepth; depth++) {
+          invocationRoot = dirname(invocationRoot);
+        }
+        resolveResult({ root, invocationRoot });
       },
     );
   });
+}
+
+async function equivalentRootSpellings(root: string, candidates: string[]): Promise<string[]> {
+  const spellings = new Set([root]);
+  for (const candidate of candidates) {
+    if (spellings.has(candidate)) continue;
+    if ((await canonicalDirectory(candidate)) === root) spellings.add(candidate);
+  }
+  return [...spellings];
 }
 
 function transcriptCwds(transcript: ParsedTranscript | null): string[] {
@@ -67,7 +91,7 @@ async function validatedTranscriptRoot(
   transcript: ParsedTranscript | null,
   sourcePath: string | null,
   homeDir: string,
-): Promise<{ cwd: string; root: string } | null> {
+): Promise<{ cwd: string; root: string; sessionRoots: string[] } | null> {
   for (const candidate of transcriptCwds(transcript).reverse()) {
     const cwd = await canonicalDirectory(candidate);
     if (cwd === null) continue;
@@ -85,8 +109,25 @@ async function validatedTranscriptRoot(
         continue;
     }
     const gitRoot = await gitTopLevel(cwd);
-    const root = gitRoot === null ? cwd : await canonicalDirectory(gitRoot);
-    if (root !== null) return { cwd, root };
+    if (gitRoot === null) {
+      return {
+        cwd,
+        root: cwd,
+        sessionRoots: await equivalentRootSpellings(cwd, [candidate]),
+      };
+    }
+    const root = await canonicalDirectory(gitRoot.root);
+    if (root !== null) {
+      return {
+        cwd,
+        root,
+        sessionRoots: await equivalentRootSpellings(root, [
+          gitRoot.root,
+          gitRoot.invocationRoot,
+          candidate,
+        ]),
+      };
+    }
   }
   return null;
 }
@@ -102,12 +143,18 @@ export async function resolveProjectRoot(
   input: ResolveProjectRootInput,
 ): Promise<ProjectRootResolution> {
   if (input.explicitRoot !== null) {
-    const root = await canonicalDirectory(resolve(input.invocationCwd, input.explicitRoot));
+    const explicitRoot = resolve(input.invocationCwd, input.explicitRoot);
+    const root = await canonicalDirectory(explicitRoot);
     if (root === null) {
       throw new UsageError(`--project-root is not an existing directory: ${input.explicitRoot}`);
     }
     input.logger.info(`project-root: ${root} (explicit)`);
-    return { root, source: "explicit", transcriptCwd: null };
+    return {
+      root,
+      source: "explicit",
+      transcriptCwd: null,
+      sessionRoots: await equivalentRootSpellings(root, [explicitRoot]),
+    };
   }
 
   const transcript = await validatedTranscriptRoot(
@@ -117,15 +164,25 @@ export async function resolveProjectRoot(
   );
   if (transcript !== null) {
     input.logger.info(`project-root: ${transcript.root} (validated transcript cwd)`);
-    return { root: transcript.root, source: "transcript", transcriptCwd: transcript.cwd };
+    return {
+      root: transcript.root,
+      source: "transcript",
+      transcriptCwd: transcript.cwd,
+      sessionRoots: transcript.sessionRoots,
+    };
   }
 
   const gitRoot = await gitTopLevel(input.invocationCwd);
   if (gitRoot !== null) {
-    const root = await canonicalDirectory(gitRoot);
+    const root = await canonicalDirectory(gitRoot.root);
     if (root !== null) {
       input.logger.info(`project-root: ${root} (git top-level)`);
-      return { root, source: "git", transcriptCwd: null };
+      return {
+        root,
+        source: "git",
+        transcriptCwd: null,
+        sessionRoots: await equivalentRootSpellings(root, [gitRoot.root, gitRoot.invocationRoot]),
+      };
     }
   }
 
@@ -134,5 +191,10 @@ export async function resolveProjectRoot(
     throw new UsageError(`invocation directory is unavailable: ${input.invocationCwd}`);
   }
   input.logger.warn(`project-root: ${root} (canonical invocation fallback; no Git root)`);
-  return { root, source: "invocation", transcriptCwd: null };
+  return {
+    root,
+    source: "invocation",
+    transcriptCwd: null,
+    sessionRoots: await equivalentRootSpellings(root, [input.invocationCwd]),
+  };
 }

@@ -1,5 +1,14 @@
 import { describe, it, expect, vi } from "vitest";
-import { appendFile, mkdir, readdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  mkdir,
+  readdir,
+  readFile,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { run } from "../../src/cli/index.js";
@@ -99,32 +108,193 @@ describe("run pipeline end-to-end (happy path)", () => {
     await cleanProject();
   });
 
-  it("discovers the root project session when invoked from a Git subdirectory", async () => {
+  it("binds auto discovery to an explicit project root and keeps explicit ownership", async () => {
+    const { cwd: invocationCwd, cleanup: cleanInvocation } = await tempCwd();
+    const { cwd: projectRoot, cleanup: cleanProject } = await tempCwd();
+    const { cwd: homeDir, cleanup: cleanHome } = await tempCwd();
+    const sessionDir = resolveProjectSessionDir(projectRoot, homeDir);
+    await mkdir(sessionDir, { recursive: true });
+    const activeSessionId = "10000000-0000-4000-8000-000000000001";
+    await writeFile(
+      join(sessionDir, `${activeSessionId}.jsonl`),
+      loadFixture("user-correction.jsonl").replace(
+        '"cwd":"/repo"',
+        `"cwd":${JSON.stringify(projectRoot)}`,
+      ),
+      "utf8",
+    );
+    const deps = baseDeps(invocationCwd, {
+      boundaryCandidates: [
+        { idealIndex: 1, confidence: "high", summary: "onset", evidence: ["e"] },
+      ],
+    });
+    deps.homeDir = homeDir;
+    deps.activeSessionId = activeSessionId;
+
+    const { restore } = captureStdout();
+    const code = await run(
+      ["--input", "auto", "--project-root", projectRoot, "--heuristics-only"],
+      deps,
+    );
+    restore();
+
+    expect(code).toBe(0);
+    expect(
+      deps.lines.filter((line) => line === `project-root: ${projectRoot} (explicit)`),
+    ).toHaveLength(2);
+    await expect(stat(join(projectRoot, ".claude", "washes"))).resolves.toBeTruthy();
+    await expect(stat(join(invocationCwd, ".claude"))).rejects.toMatchObject({ code: "ENOENT" });
+
+    await cleanInvocation();
+    await cleanProject();
+    await cleanHome();
+  });
+
+  it("rejects an explicit-root auto session whose transcript belongs to another project", async () => {
+    const { cwd: invocationCwd, cleanup: cleanInvocation } = await tempCwd();
+    const { cwd: projectRoot, cleanup: cleanProject } = await tempCwd();
+    const { cwd: transcriptRoot, cleanup: cleanTranscript } = await tempCwd();
+    const { cwd: homeDir, cleanup: cleanHome } = await tempCwd();
+    const sessionDir = resolveProjectSessionDir(projectRoot, homeDir);
+    await mkdir(sessionDir, { recursive: true });
+    const activeSessionId = "10000000-0000-4000-8000-000000000001";
+    await writeFile(
+      join(sessionDir, `${activeSessionId}.jsonl`),
+      loadFixture("user-correction.jsonl").replace(
+        '"cwd":"/repo"',
+        `"cwd":${JSON.stringify(transcriptRoot)}`,
+      ),
+      "utf8",
+    );
+    const deps = baseDeps(invocationCwd, {
+      boundaryCandidates: [
+        { idealIndex: 1, confidence: "high", summary: "onset", evidence: ["e"] },
+      ],
+    });
+    deps.homeDir = homeDir;
+    deps.activeSessionId = activeSessionId;
+
+    const { restore } = captureStdout();
+    const code = await run(
+      ["--input", "auto", "--project-root", projectRoot, "--heuristics-only"],
+      deps,
+    );
+    restore();
+
+    expect(code).toBe(3);
+    expect(deps.lines).toContainEqual(
+      expect.stringContaining("auto-discovered session does not belong to the invocation project"),
+    );
+    await expect(stat(join(projectRoot, ".claude"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(join(transcriptRoot, ".claude"))).rejects.toMatchObject({ code: "ENOENT" });
+
+    await cleanInvocation();
+    await cleanProject();
+    await cleanTranscript();
+    await cleanHome();
+  });
+
+  it("discovers the root project session through an equivalent Git-root spelling", async () => {
     const { cwd: projectRoot, cleanup: cleanProject } = await tempCwd();
     const { cwd: homeDir, cleanup: cleanHome } = await tempCwd();
     execFileSync("git", ["init", "-q"], { cwd: projectRoot });
-    const nested = join(projectRoot, "packages", "api");
-    await mkdir(nested, { recursive: true });
-    const sessionDir = resolveProjectSessionDir(projectRoot, homeDir);
+    const realNested = join(projectRoot, "packages", "api");
+    await mkdir(realNested, { recursive: true });
+    const rootAlias = join(homeDir, "WASHRO~1");
+    await symlink(projectRoot, rootAlias, process.platform === "win32" ? "junction" : "dir");
+    const nested = join(rootAlias, "packages", "api");
+    const sessionDir = resolveProjectSessionDir(rootAlias, homeDir);
     await mkdir(sessionDir, { recursive: true });
-    await writeFile(join(sessionDir, "active.jsonl"), loadFixture("user-correction.jsonl"), "utf8");
+    const activeSessionId = "10000000-0000-4000-8000-000000000001";
+    await writeFile(
+      join(sessionDir, `${activeSessionId}.jsonl`),
+      loadFixture("user-correction.jsonl").replace(
+        '"cwd":"/repo"',
+        `"cwd":${JSON.stringify(rootAlias)}`,
+      ),
+      "utf8",
+    );
     const deps = baseDeps(nested, {
       boundaryCandidates: [
         { idealIndex: 1, confidence: "high", summary: "onset", evidence: ["e"] },
       ],
     });
     deps.homeDir = homeDir;
-    deps.activeSessionId = "active";
+    deps.activeSessionId = activeSessionId;
 
     const { restore } = captureStdout();
     const code = await run(["--input", "auto", "--heuristics-only"], deps);
     restore();
 
     expect(code).toBe(0);
+    expect(deps.lines).toContain(`project-root: ${projectRoot} (git top-level)`);
     await expect(stat(join(projectRoot, ".claude", "washes"))).resolves.toBeTruthy();
-    await expect(stat(join(nested, ".claude"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(join(realNested, ".claude"))).rejects.toMatchObject({ code: "ENOENT" });
 
     await cleanProject();
+    await cleanHome();
+  });
+
+  it("rejects a lossy persisted-key collision that resolves to another physical project", async () => {
+    const { cwd: workspace, cleanup: cleanWorkspace } = await tempCwd();
+    const { cwd: homeDir, cleanup: cleanHome } = await tempCwd();
+    const projectRoot = join(workspace, "project.a");
+    const collidingRoot = join(workspace, "project-a");
+    await mkdir(projectRoot);
+    await mkdir(collidingRoot);
+    execFileSync("git", ["init", "-q"], { cwd: projectRoot });
+    execFileSync("git", ["init", "-q"], { cwd: collidingRoot });
+    const sessionDir = resolveProjectSessionDir(projectRoot, homeDir);
+    expect(sessionDir).toBe(resolveProjectSessionDir(collidingRoot, homeDir));
+    await mkdir(sessionDir, { recursive: true });
+    const correctPath = join(sessionDir, "10000000-0000-4000-8000-000000000001.jsonl");
+    const collisionPath = join(sessionDir, "20000000-0000-4000-8000-000000000002.jsonl");
+    const fixture = loadFixture("user-correction.jsonl");
+    await writeFile(
+      correctPath,
+      fixture.replace('"cwd":"/repo"', `"cwd":${JSON.stringify(projectRoot)}`),
+      "utf8",
+    );
+    await writeFile(
+      collisionPath,
+      fixture
+        .replace('"cwd":"/repo"', `"cwd":${JSON.stringify(collidingRoot)}`)
+        .replace("Please rename the config loader", "PRIVATE COLLISION MARKER"),
+      "utf8",
+    );
+    await utimes(correctPath, new Date("2026-07-07T10:00:00Z"), new Date("2026-07-07T10:00:00Z"));
+    await utimes(collisionPath, new Date("2026-07-07T20:00:00Z"), new Date("2026-07-07T20:00:00Z"));
+    const deps = baseDeps(projectRoot, {
+      boundaryCandidates: [
+        { idealIndex: 1, confidence: "high", summary: "onset", evidence: ["e"] },
+      ],
+    });
+    deps.homeDir = homeDir;
+    deps.activeSessionId = null;
+    const analyze = vi.fn(async () => {
+      throw new Error("analyzer must not receive a mismatched project transcript");
+    });
+    deps.backend = { name: "mock", analyze };
+
+    const { lines: stdout, restore } = captureStdout();
+    const code = await run(["--input", "auto", "--heuristics-only"], deps);
+    restore();
+
+    expect(code).toBe(3);
+    expect(stdout.join("")).not.toContain("PRIVATE COLLISION MARKER");
+    expect(deps.lines.join("\n")).not.toContain("PRIVATE COLLISION MARKER");
+    expect(deps.lines).toContainEqual(
+      expect.stringContaining("auto-discovered session does not belong to the invocation project"),
+    );
+    expect(analyze).not.toHaveBeenCalled();
+    expect((await readdir(sessionDir)).sort()).toEqual([
+      "10000000-0000-4000-8000-000000000001.jsonl",
+      "20000000-0000-4000-8000-000000000002.jsonl",
+    ]);
+    await expect(stat(join(projectRoot, ".claude"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(join(collidingRoot, ".claude"))).rejects.toMatchObject({ code: "ENOENT" });
+
+    await cleanWorkspace();
     await cleanHome();
   });
 

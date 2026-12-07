@@ -205,6 +205,7 @@ export async function runPipeline(
     logger,
     homeDir: deps.homeDir,
     cwd: discoveryProject.root,
+    sessionRoots: discoveryProject.sessionRoots,
     interactive: deps.interactive,
     activeSessionId: deps.activeSessionId ?? null,
   };
@@ -217,11 +218,6 @@ export async function runPipeline(
     const snapshotText = await readFile(source.snapshotPath, "utf8");
     const transcript = parseJsonl(snapshotText, { logger });
 
-    // Hash the original BEFORE the clone write so `original-unmodified` can prove the
-    // live session was never touched.
-    const originalHashBefore =
-      source.originalPath !== null ? await hashFile(source.originalPath) : null;
-
     const project = await resolveProjectRoot({
       explicitRoot: options.projectRoot,
       invocationCwd: deps.cwd,
@@ -230,6 +226,30 @@ export async function runPipeline(
       homeDir: deps.homeDir,
       logger,
     });
+    if (options.input === "auto") {
+      const sourceProject =
+        options.projectRoot === null
+          ? project
+          : await resolveProjectRoot({
+              explicitRoot: null,
+              invocationCwd: discoveryProject.root,
+              sourcePath: source.originalPath,
+              transcript,
+              homeDir: deps.homeDir,
+              logger,
+            });
+      if (sourceProject.source !== "transcript" || sourceProject.root !== discoveryProject.root) {
+        throw new WashAbort(
+          "no-clone-possible",
+          "the auto-discovered session does not belong to the invocation project",
+        );
+      }
+    }
+
+    // Hash the original BEFORE the clone write so `original-unmodified` can prove the
+    // live session was never touched.
+    const originalHashBefore =
+      source.originalPath !== null ? await hashFile(source.originalPath) : null;
     const artifactDeps = { clock: deps.clock, cwd: project.root, logger };
 
     const repoState = await collectRepoState(project.root, { logger });

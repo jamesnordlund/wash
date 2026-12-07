@@ -1,6 +1,6 @@
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ModuleKind, ScriptTarget, transpileModule } from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -611,11 +611,10 @@ describe("Pi extension supported preview boundary", () => {
     ["missing extension", (p: Profile) => p.argv.splice(p.argv.indexOf("-e"), 2)],
     [
       "relative extension",
-      (p: Profile) =>
-        (p.argv[p.argv.indexOf("-e") + 1] = relative(
-          process.cwd(),
-          p.argv[p.argv.indexOf("-e") + 1]!,
-        )),
+      (p: Profile) => {
+        p.argv[p.argv.indexOf("-e") + 1] = "extension.mjs";
+        expect(isAbsolute(p.argv[p.argv.indexOf("-e") + 1]!)).toBe(false);
+      },
     ],
     [
       "wrong extension",

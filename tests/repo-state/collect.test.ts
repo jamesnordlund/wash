@@ -11,7 +11,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { devNull, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { collectRepoState } from "../../src/repo-state/index.js";
 import { reconcile } from "../../src/disk-reconciliation/index.js";
@@ -21,13 +21,17 @@ const deps = { logger: silentLogger };
 let gitTemplate: string;
 
 beforeAll(() => {
-  gitTemplate = mkdtempSync(join(tmpdir(), "wash-git-template-"));
+  gitTemplate = mkdtempSync(join(tmpdir(), "wash-git-isolation-"));
+  mkdirSync(join(gitTemplate, "template"), { mode: 0o700 });
+  writeFileSync(join(gitTemplate, "global.gitconfig"), "", { mode: 0o600 });
+  expect(statSync(join(gitTemplate, "global.gitconfig")).isFile()).toBe(true);
+  expect(readFileSync(join(gitTemplate, "global.gitconfig"), "utf8")).toBe("");
   for (const key of Object.keys(process.env)) {
     if (/^GIT_/i.test(key)) vi.stubEnv(key, undefined);
   }
-  vi.stubEnv("GIT_CONFIG_GLOBAL", devNull);
+  vi.stubEnv("GIT_CONFIG_GLOBAL", join(gitTemplate, "global.gitconfig"));
   vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
-  vi.stubEnv("GIT_TEMPLATE_DIR", gitTemplate); // No inherited template hooks.
+  vi.stubEnv("GIT_TEMPLATE_DIR", join(gitTemplate, "template")); // No inherited template hooks.
   vi.stubEnv("GIT_CEILING_DIRECTORIES", realpathSync(tmpdir()));
 });
 

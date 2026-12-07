@@ -9,7 +9,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { digestPrivateFile, resolvePrivateDirectory } from "../private-state/index.js";
 import {
@@ -145,21 +145,68 @@ const sameInode = (a: Identity, b: Identity) => a.dev === b.dev && a.ino === b.i
 
 const systemGit = { trustedSystemGit: true } as const;
 
+function assertDisjointNativeStorage(sessionDir: string, appDir: string) {
+  const windows =
+    process.platform === "win32" ||
+    (!isAbsolute(sessionDir) &&
+      !isAbsolute(appDir) &&
+      win32.isAbsolute(sessionDir) &&
+      win32.isAbsolute(appDir));
+  const stageRoot = windows ? win32.join(appDir, "wash-stage") : join(appDir, "wash-stage");
+  let sessionPath = sessionDir;
+  let stagePath = stageRoot;
+  if (
+    !(windows ? win32.isAbsolute(sessionPath) : isAbsolute(sessionPath)) ||
+    !(windows ? win32.isAbsolute(stagePath) : isAbsolute(stagePath))
+  )
+    throw new Error("Wash private storage: stage and session directory must share a filesystem");
+  if (windows) {
+    sessionPath = win32.toNamespacedPath(win32.normalize(sessionPath));
+    stagePath = win32.toNamespacedPath(win32.normalize(stagePath));
+    const sessionDrive = /^\\\\\?\\([a-z]:)\\/i.exec(sessionPath);
+    const stageDrive = /^\\\\\?\\([a-z]:)\\/i.exec(stagePath);
+    const sessionUnc = /^\\\\\?\\unc\\([^\\]+)\\([^\\]+)(?:\\|$)/i.exec(sessionPath);
+    const stageUnc = /^\\\\\?\\unc\\([^\\]+)\\([^\\]+)(?:\\|$)/i.exec(stagePath);
+    const sessionVolume = sessionDrive
+      ? `drive:${sessionDrive[1]!.toLowerCase()}`
+      : sessionUnc
+        ? `unc:${sessionUnc[1]!.toLowerCase()}\\${sessionUnc[2]!.toLowerCase()}`
+        : undefined;
+    const stageVolume = stageDrive
+      ? `drive:${stageDrive[1]!.toLowerCase()}`
+      : stageUnc
+        ? `unc:${stageUnc[1]!.toLowerCase()}\\${stageUnc[2]!.toLowerCase()}`
+        : undefined;
+    if (!sessionVolume || !stageVolume || sessionVolume !== stageVolume)
+      throw new Error("Wash private storage: stage and session directory must share a filesystem");
+  }
+  const fromSession = windows
+    ? win32.relative(sessionPath, stagePath)
+    : relative(sessionPath, stagePath);
+  const fromStage = windows
+    ? win32.relative(stagePath, sessionPath)
+    : relative(stagePath, sessionPath);
+  if (windows ? win32.isAbsolute(fromSession) : isAbsolute(fromSession))
+    throw new Error("Wash private storage: stage and session directory must share a filesystem");
+  const separator = windows ? win32.sep : sep;
+  if (
+    !fromSession ||
+    (fromSession !== ".." && !fromSession.startsWith(`..${separator}`)) ||
+    (fromStage !== ".." && !fromStage.startsWith(`..${separator}`))
+  )
+    throw new Error("Wash private storage: staging and session directories overlap");
+  return stageRoot;
+}
+
 export async function preflightPiStorage(workspace: string, dir: string, agentDir: string) {
   const sessionDir = await resolvePrivateDirectory(dir, { ...systemGit, disjointFrom: workspace });
   const appDir = await resolvePrivateDirectory(agentDir, { ...systemGit, disjointFrom: workspace });
-  const stageRoot = join(appDir, "wash-stage");
+  const stageRoot = assertDisjointNativeStorage(sessionDir, appDir);
   // Do not create anything during preview. A future stage must be a sibling of
   // discovery, not inside the active session directory or on a different volume.
   const stageInfo = await lstat(stageRoot).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
   });
-  if (
-    stageRoot === sessionDir ||
-    sessionDir.startsWith(`${stageRoot}/`) ||
-    stageRoot.startsWith(`${sessionDir}/`)
-  )
-    throw new Error("Wash private storage: staging and session directories overlap");
   const discovery = await lstat(join(appDir, "sessions")).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
   });

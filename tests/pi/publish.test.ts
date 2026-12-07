@@ -1,8 +1,17 @@
 import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, isAbsolute, join, relative, win32 } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { prefixAt } from "../../src/pi/native-context.js";
 import { finishPiWash, nativePlanSha256, preflightPiStorage } from "../../src/pi/publish.js";
@@ -196,7 +205,7 @@ describe("development-only Pi publication module", () => {
     expect(nativePlanSha256({ ...f.plan, message: `${f.message}!` })).not.toBe(digest);
   });
 
-  it("preflights private storage without creating a stage", async () => {
+  it("preflights sibling storage without creating a stage", async () => {
     const f = await fixture();
     await expect(preflightPiStorage(f.cwd, f.sessionDir, f.agentDir)).resolves.toEqual({
       sessionDir: f.sessionDir,
@@ -204,39 +213,108 @@ describe("development-only Pi publication module", () => {
       stageRoot: f.stageRoot,
     });
     await expect(readdir(f.stageRoot)).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(preflightPiStorage(f.cwd, f.sessionDir, f.sessionDir)).rejects.toThrow(/overlap/);
   });
 
-  it("publishes the exact candidate and commits one bound audit", async () => {
+  it("rejects equal and ancestor/descendant storage without creating a stage", async () => {
     const f = await fixture();
-    await expect(finishPiWash(f.input)).resolves.toBe("clone-id");
 
-    const clone = join(f.sessionDir, "clone.jsonl");
-    expect(f.input.open(clone).buildSessionContext().messages.at(-1)?.content).toBe(f.message);
-    expect(JSON.parse((await readFile(clone, "utf8")).split("\n")[0]!)).not.toHaveProperty(
-      "parentSession",
-    );
-    const auditFiles = await readdir(f.auditDir);
-    expect(auditFiles).toHaveLength(1);
-    const audit = JSON.parse(await readFile(join(f.auditDir, auditFiles[0]!), "utf8"));
-    expect(audit).toMatchObject({
-      version: 2,
-      clone_id: "clone-id",
-      cut: { id: "a1" },
-      clone_sha256_at_publication: createHash("sha256")
-        .update(await readFile(clone))
-        .digest("hex"),
+    const equalAgent = join(f.root, "equal-agent");
+    const equalStage = join(equalAgent, "wash-stage");
+    await mkdir(equalAgent, { mode: 0o700 });
+    await mkdir(equalStage, { mode: 0o700 });
+    await expect(preflightPiStorage(f.cwd, equalStage, equalAgent)).rejects.toThrow(/overlap/);
+    expect(await readdir(equalStage)).toEqual([]);
+
+    await expect(preflightPiStorage(f.cwd, f.sessionDir, f.sessionDir)).rejects.toThrow(/overlap/);
+    await expect(readdir(join(f.sessionDir, "wash-stage"))).rejects.toMatchObject({
+      code: "ENOENT",
     });
-    expect(
-      vi
-        .mocked(resolvePrivateDirectory)
-        .mock.calls.every(([, options]) => Boolean(options?.trustedSystemGit)),
-    ).toBe(true);
-    expect(await readdir(f.stageRoot)).toEqual([]);
-    expect(await readFile(f.sourcePath, "utf8")).toBe(f.original);
 
-    await expect(finishPiWash(f.input)).rejects.toThrow(/approval is absent, already used/);
-    expect(await readdir(f.auditDir)).toEqual(auditFiles);
+    const parentAgent = join(f.root, "parent-agent");
+    const parentStage = join(parentAgent, "wash-stage");
+    const childSession = join(parentStage, "sessions");
+    await mkdir(parentAgent, { mode: 0o700 });
+    await mkdir(parentStage, { mode: 0o700 });
+    await mkdir(childSession, { mode: 0o700 });
+    await expect(preflightPiStorage(f.cwd, childSession, parentAgent)).rejects.toThrow(/overlap/);
+    expect(await readdir(parentStage)).toEqual(["sessions"]);
+    expect(await readdir(childSession)).toEqual([]);
+  });
+
+  it.each([
+    ["normal drives", "C:\\sessions", "D:\\agent", /share a filesystem/],
+    [
+      "distinct UNC shares",
+      "\\\\server\\sessions\\private",
+      "\\\\server\\staging\\agent",
+      /share a filesystem/,
+    ],
+    ["namespaced drives", "\\\\?\\C:\\sessions", "\\\\?\\D:\\agent", /share a filesystem/],
+    [
+      "namespaced UNC shares",
+      "\\\\?\\UNC\\server\\sessions\\private",
+      "\\\\?\\UNC\\server\\staging\\agent",
+      /share a filesystem/,
+    ],
+    [
+      "equivalent drive namespaces",
+      "C:\\agent\\wash-stage\\sessions",
+      "\\\\?\\c:\\agent",
+      /overlap/,
+    ],
+    [
+      "equivalent UNC namespaces",
+      "\\\\server\\share\\agent\\wash-stage\\sessions",
+      "\\\\?\\UNC\\SERVER\\SHARE\\agent",
+      /overlap/,
+    ],
+    [
+      "unknown namespaced volumes",
+      "\\\\?\\Volume{11111111-1111-1111-1111-111111111111}\\sessions",
+      "\\\\?\\Volume{11111111-1111-1111-1111-111111111111}\\agent",
+      /share a filesystem/,
+    ],
+  ])(
+    "rejects Windows %s before native filesystem checks",
+    async (_name, sessionDir, agentDir, error) => {
+      expect(win32.isAbsolute(sessionDir)).toBe(true);
+      expect(win32.isAbsolute(agentDir)).toBe(true);
+      vi.mocked(resolvePrivateDirectory)
+        .mockImplementationOnce(async () => sessionDir)
+        .mockImplementationOnce(async () => agentDir);
+
+      await expect(preflightPiStorage("C:\\workspace", sessionDir, agentDir)).rejects.toThrow(
+        error,
+      );
+      expect(resolvePrivateDirectory).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("rejects a different native volume without creating a stage", async ({ skip }) => {
+    const f = await fixture();
+    const sessionInfo = await lstat(f.sessionDir);
+    let otherAgent: string | undefined;
+    for (const base of [process.cwd(), "/dev/shm"]) {
+      const info = await lstat(base).catch(() => undefined);
+      if (
+        !info?.isDirectory() ||
+        (!isAbsolute(relative(f.sessionDir, base)) && info.dev === sessionInfo.dev)
+      )
+        continue;
+      try {
+        otherAgent = await realpath(await mkdtemp(join(base, ".wash-pi-volume-")));
+        roots.push(otherAgent);
+        break;
+      } catch {
+        // Try another existing native volume.
+      }
+    }
+    skip(!otherAgent, "No writable second native volume is available on this host");
+    const stageRoot = join(otherAgent!, "wash-stage");
+    await expect(preflightPiStorage(f.cwd, f.sessionDir, otherAgent!)).rejects.toThrow(
+      /share a filesystem/,
+    );
+    await expect(readdir(stageRoot)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("requires approval before creating publication artifacts", async () => {
@@ -249,38 +327,91 @@ describe("development-only Pi publication module", () => {
     expect(await readdir(f.sessionDir)).toEqual([basename(f.sourcePath)]);
   });
 
-  it("rolls back the clone when its audit cannot commit", async () => {
-    const f = await fixture();
-    vi.mocked(commitNativeSuccessAudit).mockRejectedValueOnce(new Error("audit sentinel"));
-    await expect(finishPiWash(f.input)).rejects.toThrow(/clone was rolled back/);
-    expect(await readdir(f.sessionDir)).toEqual([basename(f.sourcePath)]);
-    expect(await readdir(f.stageRoot)).toEqual([]);
-    expect(f.cleanupWarning).not.toHaveBeenCalled();
-    expect(await readFile(f.sourcePath, "utf8")).toBe(f.original);
-  });
+  describe.skipIf(process.platform === "win32" || typeof process.getuid !== "function")(
+    "POSIX ownership publication transactions",
+    () => {
+      it("publishes the exact candidate and commits one bound audit", async () => {
+        const f = await fixture();
+        await expect(finishPiWash(f.input)).resolves.toBe("clone-id");
 
-  it("never overwrites an existing clone filename", async () => {
-    const f = await fixture();
-    const clone = join(f.sessionDir, "clone.jsonl");
-    await writeFile(clone, "different owner");
-    await expect(finishPiWash(f.input)).rejects.toMatchObject({ code: "EEXIST" });
-    expect(await readFile(clone, "utf8")).toBe("different owner");
-    expect(await readdir(f.stageRoot)).toEqual([]);
-    await expect(readdir(f.auditDir)).rejects.toMatchObject({ code: "ENOENT" });
-  });
+        const clone = join(f.sessionDir, "clone.jsonl");
+        expect(f.input.open(clone).buildSessionContext().messages.at(-1)?.content).toBe(f.message);
+        expect(JSON.parse((await readFile(clone, "utf8")).split("\n")[0]!)).not.toHaveProperty(
+          "parentSession",
+        );
+        const auditFiles = await readdir(f.auditDir);
+        expect(auditFiles).toHaveLength(1);
+        const audit = JSON.parse(await readFile(join(f.auditDir, auditFiles[0]!), "utf8"));
+        expect(audit).toMatchObject({
+          version: 2,
+          clone_id: "clone-id",
+          cut: { id: "a1" },
+          clone_sha256_at_publication: createHash("sha256")
+            .update(await readFile(clone))
+            .digest("hex"),
+        });
+        expect(
+          vi
+            .mocked(resolvePrivateDirectory)
+            .mock.calls.every(([, options]) => Boolean(options?.trustedSystemGit)),
+        ).toBe(true);
+        expect(await readdir(f.stageRoot)).toEqual([]);
+        expect(await readFile(f.sourcePath, "utf8")).toBe(f.original);
 
-  it("stops when the reviewed source changes during staging", async () => {
-    const f = await fixture();
-    const mocked = vi.mocked(digestPrivateFile);
-    const digest = mocked.getMockImplementation()!;
-    let reads = 0;
-    mocked.mockImplementation(async (directory, path) => {
-      const hash = await digest(directory, path);
-      if (++reads === 3) appendFileSync(f.sourcePath, "\n");
-      return hash;
-    });
-    await expect(finishPiWash(f.input)).rejects.toThrow(/source changed/);
-    expect(await readdir(f.sessionDir)).toEqual([basename(f.sourcePath)]);
-    expect(await readdir(f.stageRoot)).toEqual([]);
-  });
+        await expect(finishPiWash(f.input)).rejects.toThrow(/approval is absent, already used/);
+        expect(await readdir(f.auditDir)).toEqual(auditFiles);
+      });
+
+      it("rolls back the clone when its audit cannot commit", async () => {
+        const f = await fixture();
+        vi.mocked(commitNativeSuccessAudit).mockRejectedValueOnce(new Error("audit sentinel"));
+        await expect(finishPiWash(f.input)).rejects.toThrow(/clone was rolled back/);
+        expect(await readdir(f.sessionDir)).toEqual([basename(f.sourcePath)]);
+        expect(await readdir(f.stageRoot)).toEqual([]);
+        expect(f.cleanupWarning).not.toHaveBeenCalled();
+        expect(await readFile(f.sourcePath, "utf8")).toBe(f.original);
+      });
+
+      it("never overwrites an existing clone filename", async () => {
+        const f = await fixture();
+        const clone = join(f.sessionDir, "clone.jsonl");
+        await writeFile(clone, "different owner");
+        await expect(finishPiWash(f.input)).rejects.toMatchObject({ code: "EEXIST" });
+        expect(await readFile(clone, "utf8")).toBe("different owner");
+        expect(await readdir(f.stageRoot)).toEqual([]);
+        await expect(readdir(f.auditDir)).rejects.toMatchObject({ code: "ENOENT" });
+      });
+
+      it("stops when the reviewed source changes during staging", async () => {
+        const f = await fixture();
+        const mocked = vi.mocked(digestPrivateFile);
+        const digest = mocked.getMockImplementation()!;
+        let reads = 0;
+        mocked.mockImplementation(async (directory, path) => {
+          const hash = await digest(directory, path);
+          if (++reads === 3) appendFileSync(f.sourcePath, "\n");
+          return hash;
+        });
+        await expect(finishPiWash(f.input)).rejects.toThrow(/source changed/);
+        expect(await readdir(f.sessionDir)).toEqual([basename(f.sourcePath)]);
+        expect(await readdir(f.stageRoot)).toEqual([]);
+      });
+    },
+  );
+
+  it.skipIf(process.platform !== "win32")(
+    "refuses publication when POSIX ownership evidence is unavailable on Windows",
+    async () => {
+      const f = await fixture();
+      await expect(finishPiWash(f.input)).rejects.toThrow(
+        /Pi candidate is not a private regular file/,
+      );
+      expect(await readdir(f.sessionDir)).toEqual([basename(f.sourcePath)]);
+      expect(await readdir(f.stageRoot)).toEqual([]);
+      await expect(readdir(f.auditDir)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(commitNativeSuccessAudit).not.toHaveBeenCalled();
+      expect(f.cleanupWarning).not.toHaveBeenCalled();
+      expect(await readFile(f.sourcePath, "utf8")).toBe(f.original);
+    },
+  );
 });

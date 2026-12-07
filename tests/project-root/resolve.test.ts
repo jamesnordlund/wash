@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -54,8 +54,45 @@ describe("project-root resolution", () => {
       homeDir: root,
       logger,
     });
+    const rawGitRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+      cwd: nested,
+      encoding: "utf8",
+    }).trim();
     expect(result.root).toBe(await realpath(root));
     expect(result.source).toBe("git");
+    expect(result.sessionRoots).toContain(result.root);
+    expect(result.sessionRoots).toContain(rawGitRoot);
+    expect(await Promise.all(result.sessionRoots.map((path) => realpath(path)))).toEqual(
+      result.sessionRoots.map(() => result.root),
+    );
+    expect(result.sessionRoots).not.toContain(nested);
+  });
+
+  it("retains a filesystem-proven 8.3-style Git-root alias from the invocation", async () => {
+    const root = await temp("wash-root-long-project-");
+    const aliases = await temp("wash-root-aliases-");
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    const nested = join(root, "packages", "api");
+    await mkdir(nested, { recursive: true });
+    const alias = join(aliases, "WASHRO~1");
+    await symlink(root, alias, process.platform === "win32" ? "junction" : "dir");
+    const { logger } = recordingLogger();
+
+    const result = await resolveProjectRoot({
+      explicitRoot: null,
+      invocationCwd: join(alias, "packages", "api"),
+      sourcePath: null,
+      transcript: null,
+      homeDir: aliases,
+      logger,
+    });
+
+    expect(result.root).toBe(await realpath(root));
+    expect(result.source).toBe("git");
+    expect(result.sessionRoots).toContain(alias);
+    expect(await Promise.all(result.sessionRoots.map((path) => realpath(path)))).toEqual(
+      result.sessionRoots.map(() => result.root),
+    );
   });
 
   it("uses canonical invocation cwd for a non-Git project", async () => {

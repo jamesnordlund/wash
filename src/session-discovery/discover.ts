@@ -1,6 +1,6 @@
-import { readFile, readdir, stat, mkdtemp, copyFile, rm } from "node:fs/promises";
+import { readFile, readdir, realpath, stat, lstat, mkdtemp, copyFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, basename } from "node:path";
+import { join, basename, dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { createHash } from "node:crypto";
 import type { Clock, Logger } from "../core/index.js";
@@ -23,6 +23,8 @@ export interface DiscoveryDeps {
   logger: Logger;
   homeDir: string;
   cwd: string;
+  /** Filesystem-proven spellings of cwd that may retain existing persisted keys. */
+  sessionRoots?: readonly string[];
   interactive: boolean;
   /**
    * Bare session UUID of the Claude Code session this process is running inside
@@ -35,6 +37,7 @@ export interface DiscoveryDeps {
 
 /** Two sessions are "ambiguously recent" when their mtimes fall within this window. */
 const AMBIGUITY_WINDOW_MS = 5 * 60 * 1000;
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 /**
  * Normalize a CLAUDE_CODE_SESSION_ID env value to the bare UUID used in transcript
@@ -50,6 +53,7 @@ export function normalizeSessionId(raw: string | undefined): string | null {
 interface Candidate {
   path: string;
   mtimeMs: number;
+  identity: string;
 }
 
 /** Clone lineage is external to the vendor JSONL and keyed by clone session id. */
@@ -93,45 +97,94 @@ async function publishedCloneIds(cwd: string): Promise<Set<string>> {
   return ids;
 }
 
-function firstUserMessageExcerpt(content: string): string {
-  const line = content.split("\n").find((l) => l.includes('"type":"user"'));
-  if (line === undefined) return "(no user message)";
-  try {
-    const parsed = JSON.parse(line) as {
-      message?: { content?: unknown };
-    };
-    const c = parsed.message?.content;
-    const text = typeof c === "string" ? c : JSON.stringify(c);
-    return text.slice(0, 60);
-  } catch {
-    return "(unparseable first line)";
-  }
-}
-
 async function listCandidateSessions(
-  dir: string,
+  dirs: ReadonlyMap<string, string>,
   excludedSessionIds: Set<string>,
+  exactSessionId?: string,
 ): Promise<Candidate[]> {
-  let entries: string[];
-  try {
-    entries = await readdir(dir);
-  } catch {
-    return [];
-  }
-  const candidates: Candidate[] = [];
-  for (const entry of entries) {
-    if (!entry.endsWith(".jsonl")) continue;
-    if (excludedSessionIds.has(entry.slice(0, -".jsonl".length))) continue;
-    const path = join(dir, entry);
-    let info;
+  const candidates = new Map<string, Candidate>();
+  for (const [dir, directoryIdentity] of dirs) {
+    let currentIdentity: string;
     try {
-      info = await stat(path);
+      currentIdentity = await realpath(dir);
     } catch {
-      continue;
+      throw new WashAbort(
+        "no-clone-possible",
+        "an authorized project session directory became unavailable during discovery",
+      );
     }
-    candidates.push({ path, mtimeMs: info.mtimeMs });
+    if (currentIdentity !== directoryIdentity) {
+      throw new WashAbort(
+        "no-clone-possible",
+        "an authorized project session directory changed during discovery",
+      );
+    }
+
+    let entries: string[];
+    if (exactSessionId === undefined) {
+      try {
+        entries = await readdir(dir);
+      } catch {
+        throw new WashAbort(
+          "no-clone-possible",
+          "an authorized project session directory could not be read",
+        );
+      }
+    } else {
+      entries = [`${exactSessionId}.jsonl`];
+    }
+
+    for (const entry of entries) {
+      if (!entry.endsWith(".jsonl")) continue;
+      const sessionId = entry.slice(0, -".jsonl".length);
+      if (excludedSessionIds.has(sessionId)) continue;
+      const path = join(dir, entry);
+      let info;
+      try {
+        info = await lstat(path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw new WashAbort(
+          "no-clone-possible",
+          "a session candidate could not be inspected during discovery",
+        );
+      }
+      if (!info.isFile()) {
+        throw new WashAbort(
+          "no-clone-possible",
+          "a discovered session source is not a non-symlink regular file",
+        );
+      }
+      try {
+        if ((await realpath(dirname(path))) !== directoryIdentity) {
+          throw new WashAbort(
+            "no-clone-possible",
+            "a discovered session source escaped its authorized session directory",
+          );
+        }
+        const canonicalPath = await realpath(path);
+        const identity = info.ino !== 0 ? `${info.dev}:${info.ino}` : canonicalPath;
+        const previous = candidates.get(sessionId);
+        if (previous !== undefined) {
+          if (previous.identity !== identity) {
+            throw new WashAbort(
+              "ambiguous-discovery-noninteractive-declined",
+              "distinct files claim the same session ID across authorized project session directories",
+            );
+          }
+          continue;
+        }
+        candidates.set(sessionId, { path, mtimeMs: info.mtimeMs, identity });
+      } catch (error) {
+        if (error instanceof WashAbort) throw error;
+        throw new WashAbort(
+          "no-clone-possible",
+          "a discovered session source could not be bound to its authorized session directory",
+        );
+      }
+    }
   }
-  return candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return [...candidates.values()].sort((a, b) => b.mtimeMs - a.mtimeMs);
 }
 
 async function askForSelection(candidates: Candidate[], logger: Logger): Promise<string> {
@@ -140,8 +193,7 @@ async function askForSelection(candidates: Candidate[], logger: Logger): Promise
     const candidate = candidates[i];
     if (!candidate) continue;
     const { path, mtimeMs } = candidate;
-    const excerpt = firstUserMessageExcerpt(await readFile(path, "utf8"));
-    logger.info(`  [${i}] ${basename(path)}  (${new Date(mtimeMs).toISOString()})  "${excerpt}"`);
+    logger.info(`  [${i}] ${basename(path)}  (${new Date(mtimeMs).toISOString()})`);
   }
   const answer = await new Promise<string>((resolve) => {
     rl.question("Select a session index: ", (a) => resolve(a.trim()));
@@ -155,32 +207,121 @@ async function askForSelection(candidates: Candidate[], logger: Logger): Promise
 }
 
 async function resolveAuto(deps: DiscoveryDeps): Promise<string> {
-  const dir = resolveProjectSessionDir(deps.cwd, deps.homeDir);
+  const activeSessionId = deps.activeSessionId ?? null;
+  if (activeSessionId !== null && !UUID.test(activeSessionId)) {
+    throw new WashAbort(
+      "no-clone-possible",
+      "CLAUDE_CODE_SESSION_ID must be a valid canonical UUID",
+    );
+  }
 
-  // When running inside a Claude Code session, the active session's transcript is
-  // known exactly — no mtime guessing. The wash-clone exclusion deliberately does
-  // not apply here: a resumed clone that is now the active session is a legitimate
-  // wash target. The env var can name a file that does not exist (e.g. transcript
-  // persistence disabled by a CLAUDE_CODE_CHILD_SESSION leak), so validate and
-  // fall back rather than trust it blindly.
-  if (deps.activeSessionId) {
-    const activePath = join(dir, `${deps.activeSessionId}.jsonl`);
+  let canonicalCwd: string;
+  try {
+    canonicalCwd = await realpath(deps.cwd);
+  } catch {
+    throw new WashAbort("no-clone-possible", "the project root is unavailable");
+  }
+
+  const computedDirs: string[] = [];
+  for (const root of [deps.cwd, ...(deps.sessionRoots ?? [])]) {
     try {
-      await stat(activePath);
-      deps.logger.info(
-        `session-discovery: resolved active session from CLAUDE_CODE_SESSION_ID (${basename(activePath)})`,
+      if ((await realpath(root)) !== canonicalCwd) continue;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") continue;
+      throw new WashAbort(
+        "no-clone-possible",
+        "a filesystem-proven project root spelling could not be verified during discovery",
       );
-      return activePath;
-    } catch {
-      deps.logger.warn(
-        `session-discovery: CLAUDE_CODE_SESSION_ID is set but ${basename(activePath)} was not found in ${dir}; falling back to mtime-based discovery`,
+    }
+    const dir = resolveProjectSessionDir(root, deps.homeDir);
+    if (!computedDirs.includes(dir)) computedDirs.push(dir);
+  }
+
+  const directoryStates: Array<[string, string, boolean]> = [];
+  for (const dir of computedDirs) {
+    let info;
+    try {
+      info = await lstat(dir);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") continue;
+      throw new WashAbort(
+        "no-clone-possible",
+        "a computed project session path could not be inspected during discovery",
+      );
+    }
+    if (!info.isDirectory() && !info.isSymbolicLink()) {
+      throw new WashAbort(
+        "no-clone-possible",
+        "a computed project session path is not a directory",
+      );
+    }
+    try {
+      const identity = await realpath(dir);
+      if (!(await stat(identity)).isDirectory()) {
+        throw new WashAbort(
+          "no-clone-possible",
+          "a computed project session path does not resolve to a directory",
+        );
+      }
+      directoryStates.push([dir, identity, info.isSymbolicLink()]);
+    } catch (error) {
+      if (error instanceof WashAbort) throw error;
+      throw new WashAbort(
+        "no-clone-possible",
+        "a project session directory alias escapes the authorized computed keys",
       );
     }
   }
 
-  const candidates = await listCandidateSessions(dir, await publishedCloneIds(deps.cwd));
+  for (const [, identity, isAlias] of directoryStates) {
+    if (
+      isAlias &&
+      !directoryStates.some(
+        ([, otherIdentity, otherIsAlias]) => otherIdentity === identity && !otherIsAlias,
+      )
+    ) {
+      throw new WashAbort(
+        "no-clone-possible",
+        "a project session directory alias escapes the authorized computed keys",
+      );
+    }
+  }
+
+  const dirs = new Map<string, string>();
+  const seenDirs = new Set<string>();
+  for (const [dir, identity] of directoryStates) {
+    if (seenDirs.has(identity)) continue;
+    seenDirs.add(identity);
+    dirs.set(dir, identity);
+  }
+
+  // When running inside a Claude Code session, the active session's transcript is
+  // known exactly — no mtime guessing. The wash-clone exclusion deliberately does
+  // not apply here: a resumed clone that is now the active session is a legitimate
+  // wash target. A valid UUID can still name a file that does not exist, so fall
+  // back to the existing mtime behavior only after bounded exact lookup.
+  if (activeSessionId !== null) {
+    const activeCandidates = await listCandidateSessions(dirs, new Set(), activeSessionId);
+    if (activeCandidates.length === 1) {
+      const activePath = activeCandidates[0]!.path;
+      deps.logger.info(
+        `session-discovery: resolved active session from CLAUDE_CODE_SESSION_ID (${basename(activePath)})`,
+      );
+      return activePath;
+    }
+    deps.logger.warn(
+      "session-discovery: the valid CLAUDE_CODE_SESSION_ID was not found in the proven project session directories; falling back to mtime-based discovery",
+    );
+  }
+
+  const candidates = await listCandidateSessions(dirs, await publishedCloneIds(deps.cwd));
   if (candidates.length === 0) {
-    throw new WashAbort("no-clone-possible", `no session JSONL found in ${dir}`);
+    throw new WashAbort(
+      "no-clone-possible",
+      "no session JSONL found in a proven project directory",
+    );
   }
   if (candidates.length === 1) {
     return candidates[0]!.path;
