@@ -319,12 +319,45 @@ describe("development-only Pi publication module", () => {
 
   it("requires approval before creating publication artifacts", async () => {
     const f = await fixture();
-    await expect(finishPiWash({ ...f.input, consumeApproval: () => undefined })).rejects.toThrow(
-      /approval is absent/,
-    );
+    f.input.consumeApproval = vi.fn(f.input.consumeApproval).mockReturnValue(undefined);
+    const assertCurrent = vi.fn(f.input.assertCurrent);
+    const open = vi.fn(f.input.open);
+
+    if (process.platform !== "win32" && typeof process.getuid === "function") {
+      await expect(finishPiWash({ ...f.input, assertCurrent, open })).rejects.toMatchObject({
+        message: "Wash approval is absent, already used, or for a different plan",
+      });
+      expect(f.input.consumeApproval).toHaveBeenCalledOnce();
+      expect(f.input.consumeApproval).toHaveBeenCalledWith(f.plan);
+    } else {
+      await expect(finishPiWash({ ...f.input, assertCurrent, open })).rejects.toMatchObject({
+        message: "Wash publication requires POSIX ownership evidence",
+      });
+      expect(f.input.consumeApproval).not.toHaveBeenCalled();
+    }
+
+    expect(assertCurrent).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(resolvePrivateDirectory).not.toHaveBeenCalled();
+    expect(f.input.checkAuthority).not.toHaveBeenCalled();
+    expect(commitNativeSuccessAudit).not.toHaveBeenCalled();
+    expect(f.cleanupWarning).not.toHaveBeenCalled();
+    expect(await readdir(f.agentDir)).toEqual([]);
     await expect(readdir(f.stageRoot)).rejects.toMatchObject({ code: "ENOENT" });
     await expect(readdir(f.auditDir)).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readdir(f.sessionDir)).toEqual([basename(f.sourcePath)]);
+    await expect(lstat(join(f.sessionDir, "clone.jsonl"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(await readFile(f.sourcePath, "utf8")).toBe(f.original);
+    expect(f.active.getSessionFile()).toBe(f.sourcePath);
+    expect(f.active.getSessionId()).toBe(f.snapshot.sourceId);
+    expect(f.active.getSessionDir()).toBe(f.snapshot.dir);
+    expect(f.active.getLeafId()).toBe(f.snapshot.leaf);
+    expect(f.active.getHeader()).toEqual(f.snapshot.source.getHeader());
+    expect(f.active.getEntries()).toEqual(f.snapshot.source.getEntries());
+    expect(f.active.getBranch()).toEqual(f.snapshot.source.getBranch());
+    expect(f.active.buildSessionContext()).toEqual(f.snapshot.source.buildSessionContext());
   });
 
   describe.skipIf(process.platform === "win32" || typeof process.getuid !== "function")(
