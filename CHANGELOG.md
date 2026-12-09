@@ -19,6 +19,8 @@ Root, Claude, and Pi use the coordinated `0.2.0` identity. The Codex manual-hand
 ### Changed
 
 - Claude Code 2.1.332 `/wash` now requires the macOS `sdk-cli` saved-record profile for each accepted user/assistant record and its linked Darwin environment. It remains read-only saved-text preview with no approval, publication, native-context readback, generated correction, or resume command.
+- Within the supported Claude saved-text profile, preview accepts `high` or `medium` effort and positive safe-integer `max_tokens` without changing cut selection. Other saved request metadata remains restricted to the [documented shapes](docs/claude-code.md#supported-saved-request-metadata). Refusals identify the field or category and record number where applicable without echoing input.
+- The Claude skill builder compares full `HEAD` and raw Git status bytes (including all untracked files) before compilation and again before promotion. Failed Git verification or a mismatch prevents promotion; matching dirty snapshots produce development output only.
 - Root/lockfile/Pi metadata now agree on `0.2.0`; Pi peer compatibility is exact `1.6.0`. Codex remains independently `0.1.0` and must be candidate-bound through its source inventory and digests.
 - Compatibility documentation now defines non-interchangeable evidence categories and keeps missing, stale, unavailable, failed, wrong-SHA, or changed-byte evidence blocked.
 - Both previews leave Git status unknown. Pi keeps the advisory separate, renders Wash review text outside program-status metadata, and keeps the draft in memory without an external-editor shortcut.

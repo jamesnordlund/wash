@@ -21,7 +21,7 @@
     "clean": "node scripts/clean.mjs dist build",
     "clean:dist": "node scripts/clean.mjs dist",
     "build": "npm run clean:dist && tsc -p tsconfig.build.json",
-    "bundle": "npm run build && node scripts/build-skill.mjs",
+    "bundle": "node scripts/build-skill.mjs",
     "bundle:pi": "node scripts/build-pi.mjs",
     "eval:fixtures": "npm run build && node scripts/evaluate-fixtures.mjs",
     "install:skill": "node scripts/install-skill.mjs --build",

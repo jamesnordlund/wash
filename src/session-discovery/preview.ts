@@ -60,7 +60,11 @@ function hash(value: unknown): boolean {
   return typeof value === "string" && SHA256.test(value);
 }
 
-function observedRequestOptions(params: unknown): boolean {
+function supportedEffort(value: unknown): boolean {
+  return value === "high" || value === "medium";
+}
+
+function observedRequestOptions(params: unknown): string | undefined {
   // Request controls from the two tools-disabled 2.1.332 fixture turns.
   if (
     !hasOnly(params, [
@@ -72,29 +76,33 @@ function observedRequestOptions(params: unknown): boolean {
       "output_config",
     ])
   )
-    return false;
-  const { betas, context_management: context } = params;
+    return "params fields or shape";
+  const { betas, max_tokens, context_management: context, output_config } = params;
+  if (params.model !== "claude-sonnet-4-6") return "params.model";
   if (
-    params.model !== "claude-sonnet-4-6" ||
     !Array.isArray(betas) ||
     betas.length !== OBSERVED_REQUEST_BETAS.length ||
-    !OBSERVED_REQUEST_BETAS.every((beta, index) => betas[index] === beta) ||
-    params.max_tokens !== 32000 ||
+    !OBSERVED_REQUEST_BETAS.every((beta, index) => betas[index] === beta)
+  )
+    return "params.betas";
+  if (typeof max_tokens !== "number" || !Number.isSafeInteger(max_tokens) || max_tokens <= 0)
+    return "params.max_tokens";
+  if (
     !hasOnly(params.thinking, ["type", "display"]) ||
     params.thinking.type !== "adaptive" ||
-    params.thinking.display !== "omitted" ||
-    !hasOnly(params.output_config, ["effort"]) ||
-    params.output_config.effort !== "high"
+    params.thinking.display !== "omitted"
   )
-    return false;
+    return "params.thinking";
+  if (!hasOnly(output_config, ["effort"])) return "params.output_config";
+  if (!supportedEffort(output_config.effort)) return "params.output_config.effort";
   if (!hasOnly(context, ["edits"]) || !Array.isArray(context.edits) || context.edits.length !== 1)
-    return false;
+    return "params.context_management";
   const [edit] = context.edits;
-  return (
-    hasOnly(edit, ["type", "keep"]) &&
+  return hasOnly(edit, ["type", "keep"]) &&
     edit.type === "clear_thinking_20251015" &&
     edit.keep === "all"
-  );
+    ? undefined
+    : "params.context_management";
 }
 
 function observedCacheControl(value: unknown, lastMessage: number): boolean {
@@ -125,30 +133,35 @@ function observedCacheControl(value: unknown, lastMessage: number): boolean {
   );
 }
 
-function apiMetadata(row: Record<string, unknown>): boolean {
-  if (typeof row.sessionId !== "string") return false;
+function apiMetadata(row: Record<string, unknown>): string | undefined {
+  if (typeof row.sessionId !== "string") return "API request sessionId";
   if (row.type === "api-request-blob") {
     // An unlinked wire-message copy, not an additional conversation message.
-    return (
-      hasOnly(row, ["type", "sessionId", "hash", "message"]) &&
-      hash(row.hash) &&
-      hasOnly(row.message, ["role", "content"]) &&
-      (row.message.role === "user" || row.message.role === "assistant") &&
-      textBlocks(row.message.content)
-    );
+    if (
+      !hasOnly(row, ["type", "sessionId", "hash", "message"]) ||
+      !hash(row.hash) ||
+      !hasOnly(row.message, ["role", "content"]) ||
+      (row.message.role !== "user" && row.message.role !== "assistant") ||
+      !textBlocks(row.message.content)
+    )
+      return "API request blob";
+    return;
   }
   if (row.version !== "2.1.332" || typeof row.timestamp !== "string" || !hash(row.shapeHash))
-    return false;
-  if (row.type === "api-request-shape")
-    return (
-      hasOnly(row, ["type", "sessionId", "shapeHash", "timestamp", "version", "shape"]) &&
-      hasOnly(row.shape, ["system", "tools"]) &&
-      textBlocks(row.shape.system) &&
-      Array.isArray(row.shape.tools) &&
-      row.shape.tools.length === 0
-    );
-  return (
-    hasOnly(row, [
+    return "API request header";
+  if (row.type === "api-request-shape") {
+    if (
+      !hasOnly(row, ["type", "sessionId", "shapeHash", "timestamp", "version", "shape"]) ||
+      !hasOnly(row.shape, ["system", "tools"]) ||
+      !textBlocks(row.shape.system) ||
+      !Array.isArray(row.shape.tools) ||
+      row.shape.tools.length !== 0
+    )
+      return "API request shape";
+    return;
+  }
+  if (
+    !hasOnly(row, [
       "type",
       "sessionId",
       "id",
@@ -163,21 +176,21 @@ function apiMetadata(row: Record<string, unknown>): boolean {
       "tail",
       "cacheControl",
       "requestDigest",
-    ]) &&
-    typeof row.id === "string" &&
-    row.id.length > 0 &&
-    row.querySource === "sdk" &&
-    hasOnly(row.thread, ["type"]) &&
-    row.thread.type === "none" &&
-    observedRequestOptions(row.params) &&
-    row.echoWireToolInputs === false &&
-    row.keep === 0 &&
-    Array.isArray(row.tail) &&
-    row.tail.length > 0 &&
-    row.tail.every(hash) &&
-    observedCacheControl(row.cacheControl, row.tail.length - 1) &&
-    hash(row.requestDigest)
-  );
+    ])
+  )
+    return "API request fields";
+  if (typeof row.id !== "string" || row.id.length === 0) return "API request id";
+  if (row.querySource !== "sdk") return "API request querySource";
+  if (!hasOnly(row.thread, ["type"]) || row.thread.type !== "none") return "API request thread";
+  const invalidOption = observedRequestOptions(row.params);
+  if (invalidOption) return invalidOption;
+  if (row.echoWireToolInputs !== false) return "API request echoWireToolInputs";
+  if (row.keep !== 0) return "API request keep";
+  if (!Array.isArray(row.tail) || row.tail.length === 0 || !row.tail.every(hash))
+    return "API request tail";
+  if (!observedCacheControl(row.cacheControl, row.tail.length - 1))
+    return "API request cacheControl";
+  return hash(row.requestDigest) ? undefined : "API request requestDigest";
 }
 
 function promptAttachment(row: Record<string, unknown>, afterAssistant: boolean): boolean {
@@ -424,7 +437,8 @@ export async function readPreview(
         r.type === "api-request-shape" ||
         r.type === "api-request"
       ) {
-        if (!apiMetadata(r)) throw unsupported("unsupported API request metadata");
+        const invalidField = apiMetadata(r);
+        if (invalidField) throw unsupported(`unsupported ${invalidField}`);
         metadata++;
         continue;
       }
@@ -500,6 +514,8 @@ export async function readPreview(
     }
     if (r.version !== "2.1.332" || r.entrypoint !== "sdk-cli")
       throw unsupported("unsupported Claude Code saved-record profile");
+    if (r.type === "assistant" && r.effort !== undefined && !supportedEffort(r.effort))
+      throw unsupported("unsupported assistant effort");
     if (r.message?.role !== r.type || r.message.context_management != null) {
       throw unsupported("unexpected message role or context edits");
     }

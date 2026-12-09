@@ -275,17 +275,27 @@ try {
     });
   const success = (args, cwd) => {
     const result = run(args, cwd);
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stderr, "");
-    assert.doesNotMatch(result.stdout, /NEWER DECOY|claude --resume|removed synthetic host prompt/);
+    assert.equal(result.status, 0, "expected preview success");
+    assert.ok(result.stderr === "", "preview success emitted stderr");
+    assert.ok(
+      !/NEWER DECOY|claude --resume|removed synthetic host prompt/.test(result.stdout),
+      "unexpected preview output",
+    );
     return result.stdout;
   };
   const refusal = (args, error, cwd) => {
     const result = run(args, cwd);
-    assert.equal(result.status, 1, result.stderr || `Expected refusal for ${args.join(" ")}`);
-    assert.equal(result.stdout, "");
-    assert.match(result.stderr, error);
-    assert.doesNotMatch(result.stderr, /NEWER DECOY|Wash fixture|PRIVATE_RECORD|claude --resume/);
+    assert.equal(result.status, 1, `expected refusal: ${error}`);
+    assert.ok(result.stdout === "", "refusal emitted stdout");
+    assert.ok(/^wash: [^\r\n]{1,160}\n$/.test(result.stderr), "unbounded refusal diagnostic");
+    assert.ok(
+      !/NEWER DECOY|Wash fixture|PRIVATE_RECORD|claude --resume/.test(result.stderr),
+      "refusal disclosed fixture data",
+    );
+    assert.ok(
+      typeof error === "string" ? result.stderr === `wash: ${error}\n` : error.test(result.stderr),
+      `expected refusal diagnostic: ${error}`,
+    );
   };
 
   const checked = (flags, path, bytes, expected, cwd) => {
@@ -304,13 +314,14 @@ try {
     );
     const cuts = linked.filter((row) => row.type === "assistant").map((row) => row.uuid);
     assert.equal(cuts.length, expected.length);
-    assert.equal((browse.match(/\(turn \d+\):/g) ?? []).length, expected.length);
+    const listed = browse.match(/^ {2}After .* \(turn \d+\):.*$/gm) ?? [];
+    assert.equal(listed.length, expected.length);
     for (const [index, cut] of cuts.entries()) {
       const args = ["preview", ...flags, "--after", cut, "--revision", revision];
       const exact = success(args, cwd);
       const [retained, omitted] = expected[index];
       const count = `After ${cut} (turn ${index + 1}): ${retained} retained, ${omitted} omitted`;
-      assert.ok(browse.includes(count));
+      assert.ok(listed[index] === `  ${count}`, `unexpected listed cut at turn ${index + 1}`);
       assert.ok(exact.includes(count));
       assert.ok(exact.includes(`Retained turn user: ${JSON.stringify(questions[index])}`));
       assert.ok(exact.includes(`Last retained assistant (end): ${JSON.stringify(answers[index])}`));
@@ -341,6 +352,35 @@ try {
   assert.equal(lastAssistant.type, "assistant");
   assert.equal(lastMarker.leafUuid, lastAssistant.uuid);
   assert.deepEqual(mode, { type: "mode", mode: "normal", sessionId: id });
+  const variants = [
+    [
+      "medium effort",
+      jsonl(
+        rows.map((row) => {
+          if (row.type === "api-request")
+            return {
+              ...row,
+              params: {
+                ...row.params,
+                output_config: { ...row.params.output_config, effort: "medium" },
+              },
+            };
+          return row.type === "assistant" ? { ...row, effort: "medium" } : row;
+        }),
+      ),
+    ],
+    [
+      "token limit",
+      jsonl(
+        rows.map((row) =>
+          row.type === "api-request"
+            ? { ...row, params: { ...row.params, max_tokens: 16000 } }
+            : row,
+        ),
+      ),
+    ],
+  ];
+  for (const [name, input] of variants) await writeFile(join(scratch, `${name}.jsonl`), input);
   const firstTurn = rows.slice(0, 18);
   const firstTurnFile = join(scratch, "captured first turn.jsonl");
   await writeFile(firstTurnFile, jsonl(firstTurn));
@@ -361,39 +401,55 @@ try {
     secondSystemCache,
     { ...messageCache, ...change },
   ];
-  const unsupportedRequest = new RegExp(
-    `record ${requestIndex + 1}: unsupported API request metadata`,
-  );
   const requestCases = [
     ...[
-      { thinking: { ...params.thinking, budget_tokens: 1024 } },
-      { thinking: { ...params.thinking, display: "summarized" } },
-      { thinking: [] },
-      { output_config: { ...params.output_config, format: { type: "json_schema" } } },
-      { output_config: { effort: 3 } },
-      { output_config: undefined },
-      { model: { name: model } },
-      { betas: [...params.betas, "PRIVATE_RECORD"] },
-      { betas: [...params.betas.slice(0, -1), { flag: "PRIVATE_RECORD" }] },
-      { max_tokens: "32000" },
-      { context_management: { edits: [{ type: "PRIVATE_RECORD" }] } },
-      { context_management: { edits: [{ ...params.context_management.edits[0], keep: 0 }] } },
-      { context_management: undefined },
-    ].map((change) => ({ params: { ...params, ...change } })),
-    { cacheControl: { ...cacheControl } },
-    { cacheControl: undefined },
-    { cacheControl: cacheControl.slice(0, 2) },
-    { cacheControl: withMessageCache({ path: ["tools", 0] }) },
-    { cacheControl: withMessageCache({ path: ["messages", "0", "content", 4] }) },
-    { cacheControl: withMessageCache({ path: ["messages", 0, "content", -1] }) },
-    { cacheControl: withMessageCache({ value: { ...messageCache.value, ttl: "1h" } }) },
-    { cacheControl: withMessageCache({ value: { type: "PRIVATE_RECORD" } }) },
-    { cacheControl: withMessageCache({ scope: "PRIVATE_RECORD" }) },
-    { thread: { type: "none", id: "PRIVATE_RECORD" } },
-    { echoWireToolInputs: true },
-    { keep: 1 },
-    { base: shapeHash },
-    { querySource: { type: "sdk" } },
+      ["params.thinking", { thinking: { ...params.thinking, budget_tokens: 1024 } }],
+      ["params.thinking", { thinking: { ...params.thinking, display: "summarized" } }],
+      ["params.thinking", { thinking: [] }],
+      [
+        "params.output_config",
+        { output_config: { ...params.output_config, format: { type: "json_schema" } } },
+      ],
+      ["params.output_config", { output_config: undefined }],
+      ...[3, "PRIVATE_RECORD", undefined].map((effort) => [
+        "params.output_config.effort",
+        { output_config: { effort } },
+      ]),
+      ...[{ name: model }, "PRIVATE_RECORD"].map((value) => ["params.model", { model: value }]),
+      ...[
+        [...params.betas, "PRIVATE_RECORD"],
+        [...params.betas.slice(0, -1), { flag: "PRIVATE_RECORD" }],
+        [...params.betas.slice(0, -1), "PRIVATE_RECORD"],
+        [...params.betas].reverse(),
+      ].map((betas) => ["params.betas", { betas }]),
+      ...["32000", 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1].map((max_tokens) => [
+        "params.max_tokens",
+        { max_tokens },
+      ]),
+      ...[
+        { edits: [{ type: "PRIVATE_RECORD", keep: "all" }] },
+        { edits: [{ ...params.context_management.edits[0], keep: 0 }] },
+        undefined,
+      ].map((context_management) => ["params.context_management", { context_management }]),
+      ["params fields or shape", { PRIVATE_RECORD: true }],
+    ].map(([field, change]) => [field, { params: { ...params, ...change } }]),
+    ...[
+      { ...cacheControl },
+      undefined,
+      cacheControl.slice(0, 2),
+      [secondSystemCache, firstSystemCache, messageCache],
+      withMessageCache({ path: ["tools", 0] }),
+      withMessageCache({ path: ["messages", "0", "content", 4] }),
+      withMessageCache({ path: ["messages", 0, "content", -1] }),
+      withMessageCache({ value: { ...messageCache.value, ttl: "1h" } }),
+      withMessageCache({ value: { type: "PRIVATE_RECORD" } }),
+      withMessageCache({ scope: "PRIVATE_RECORD" }),
+    ].map((cacheControl) => ["API request cacheControl", { cacheControl }]),
+    ["API request thread", { thread: { type: "none", id: "PRIVATE_RECORD" } }],
+    ["API request echoWireToolInputs", { echoWireToolInputs: true }],
+    ["API request keep", { keep: 1 }],
+    ["API request fields", { base: shapeHash }],
+    ["API request querySource", { querySource: { type: "sdk" } }],
   ];
   const cases = [
     ...[2, 20, 13, 24].flatMap((recordIndex) =>
@@ -465,18 +521,26 @@ try {
       }),
       /unrecognized attachment/,
     ],
-    [mutate(11, { parentUuid: assistant.uuid }), /unsupported API request metadata/],
+    [mutate(11, { parentUuid: assistant.uuid }), "record 12: unsupported API request blob"],
     [
       mutate(10, { shape: { ...rows[10].shape, tools: [{ name: "PRIVATE_RECORD" }] } }),
-      /unsupported API request metadata/,
+      "record 11: unsupported API request shape",
     ],
     [
       mutate(11, {
         message: { role: "user", content: [{ type: "tool_result", content: "PRIVATE_RECORD" }] },
       }),
-      /unsupported API request metadata/,
+      "record 12: unsupported API request blob",
     ],
-    ...requestCases.map((change) => [mutate(requestIndex, change), unsupportedRequest]),
+    ...requestCases.map(([field, change]) => [
+      mutate(requestIndex, change),
+      `record ${requestIndex + 1}: unsupported ${field}`,
+    ]),
+    ...[3, "PRIVATE_RECORD"].map((effort) => [
+      mutate(13, { effort }),
+      "record 14: unsupported assistant effort",
+    ]),
+    [mutate(13, { sessionId: undefined }), "record 14: missing message identity or workspace"],
     [mutate(0, { leafUuid: assistant.uuid }), /unrecognized metadata/],
     [mutate(13, { type: "PRIVATE_RECORD" }), /unknown conversation record/],
     [
@@ -515,6 +579,16 @@ try {
   const revision = checked(["--session", id], file, bytes, expected);
   checked(["--file", explicit], explicit, bytes, expected, home);
   checked(["--file", firstTurnFile], firstTurnFile, jsonl(firstTurn), [[9, 0]]);
+  for (const [name, input] of variants) {
+    const path = join(scratch, `${name}.jsonl`);
+    assert.deepEqual(
+      rowsOf(input)
+        .filter((row) => row.type === "assistant")
+        .map((row) => row.uuid),
+      [assistant.uuid, lastAssistant.uuid],
+    );
+    checked(["--file", path], path, input, expected);
+  }
   for (const [index, [, error]] of cases.entries()) {
     refusal(["preview", "--file", join(scratch, `refusal-${index}.jsonl`)], error);
   }
@@ -534,7 +608,9 @@ try {
     /source revision changed/,
   );
   assert.deepEqual(await snapshot(scratch), changed, "stale preview changed files or metadata");
-  process.stdout.write("Claude 2.1.332 two-turn fixture passed the installed preview smoke\n");
+  process.stdout.write(
+    `Claude 2.1.332 offline fixture: ${variants.length + 3} installed preview checks and ${cases.length + 5} refusals passed\n`,
+  );
 
   if (live) {
     const liveId = randomUUID();

@@ -15,7 +15,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const npm = process.env.npm_execpath;
@@ -162,6 +162,37 @@ try {
     );
 
     const secondPi = await piInventory();
+    const refused = spawnSync(
+      process.execPath,
+      [
+        npm,
+        "run",
+        "install:skill",
+        "--",
+        "--scope",
+        "project",
+        "--project-dir",
+        join(work, "missing"),
+      ],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    if (refused.error) throw refused.error;
+    assert.equal(refused.status, 1, refused.stderr || refused.stdout);
+    assert.match(
+      refused.stderr,
+      process.platform === "darwin"
+        ? /project directory does not exist:/
+        : /^install:skill preflight: run this command on macOS with the install destination on a local APFS volume\.$/m,
+    );
+    assert.doesNotMatch(refused.stdout, /^> .* bundle$/m, "Refused Claude install ran the bundle");
+    assert.deepEqual(await readdir(work), [], "Refused Claude install changed the project");
+    assert.deepEqual(await piInventory(), secondPi, "Refused Claude install changed the Pi bundle");
+    assert.deepEqual(
+      await inventory(skill, skillFiles),
+      firstSkill,
+      "Refused Claude install changed the Claude bundle",
+    );
+    console.log("Claude install preflight refused before bundling");
     if (process.platform === "darwin") {
       run("install:skill", "--", "--scope", "project", "--project-dir", work);
       assert.deepEqual(await piInventory(), secondPi, "Claude install changed the Pi bundle");
@@ -171,39 +202,20 @@ try {
         "Installed skill differs from the Claude bundle",
       );
       console.log("Claude install isolation passed");
-    } else {
-      const result = spawnSync(
-        process.execPath,
-        [npm, "run", "install:skill", "--", "--scope", "project", "--project-dir", work],
-        { cwd: root, env, encoding: "utf8" },
-      );
-      if (result.error) throw result.error;
-      assert.equal(result.status, 1, result.stderr || result.stdout);
-      assert.match(
-        result.stderr,
-        /^install:skill preflight: run this command on macOS with the install destination on a local APFS volume\.$/m,
-      );
-      assert.doesNotMatch(result.stdout, /^> .* bundle$/m, "Refused Claude install ran the bundle");
-      assert.deepEqual(await readdir(work), [], "Refused Claude install changed the project");
-      assert.deepEqual(
-        await piInventory(),
-        secondPi,
-        "Refused Claude install changed the Pi bundle",
-      );
-      assert.deepEqual(
-        await inventory(skill, skillFiles),
-        firstSkill,
-        "Refused Claude install changed the Claude bundle",
-      );
-      console.log("Claude install refused before bundling on non-Darwin");
     }
 
     const builderFixture = join(temp, "builder-fixture");
     await mkdir(builderFixture);
     await mkdir(join(builderFixture, "packages"));
-    for (const directory of ["scripts", "packages/pi", "src", "schemas"])
+    for (const directory of ["scripts", "packages/pi", "src", "schemas", ".claude/skills/wash"])
       await cp(join(root, directory), join(builderFixture, directory), { recursive: true });
-    for (const file of [".gitignore", "LICENSE", "package.json", "tsconfig.json"])
+    for (const file of [
+      ".gitignore",
+      "LICENSE",
+      "package.json",
+      "tsconfig.json",
+      "tsconfig.build.json",
+    ])
       await cp(join(root, file), join(builderFixture, file));
     await symlink(
       join(root, "node_modules"),
@@ -228,6 +240,225 @@ try {
       cwd: builderFixture,
       env,
     });
+    const fixtureOptions = { cwd: builderFixture, env };
+    const fixtureGit = (...args) =>
+      execFileSync("git", ["--no-optional-locks", ...args], fixtureOptions);
+    const skillFixture = join(builderFixture, "build/skill/wash");
+    const verifySkillFixture = async (dirty) => {
+      const expected = fixtureGit("status", "--porcelain=v1", "--untracked-files=all", "-z");
+      assert.equal(expected.length !== 0, dirty);
+      const manifest = JSON.parse(await readFile(join(skillFixture, "bundle.json"), "utf8"));
+      assert.equal(
+        manifest.source_commit,
+        fixtureGit("rev-parse", "--verify", "HEAD").toString().trim(),
+      );
+      assert.equal(manifest.source_dirty, dirty, "Claude manifest misreported fixture status");
+      const files = await inventory(skillFixture, skillFiles);
+      const checksums = skillFiles
+        .filter((path) => path !== "SHA256SUMS")
+        .map((path) => `${files.get(path)}  ${path}\n`)
+        .join("");
+      assert.equal(await readFile(join(skillFixture, "SHA256SUMS"), "utf8"), checksums);
+      return files;
+    };
+
+    // Interpose only inside the disposable Claude builder process.
+    const interposer = join(temp, "claude-build-fixture.mjs");
+    await writeFile(
+      interposer,
+      `
+import child from "node:child_process";
+import { appendFileSync, existsSync, readdirSync, renameSync } from "node:fs";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { basename, join } from "node:path";
+if (process.argv[1] === join(process.cwd(), "scripts/build-skill.mjs")) {
+  const exec = child.execFileSync;
+  const { CASE, TRACE, ALTERNATE_HEAD } = process.env;
+  let sample = "end";
+  let first = true;
+  child.execFileSync = (file, args, options) => {
+    if ((CASE === "cleaner-output" && args[0]?.endsWith(join("scripts", "clean.mjs"))) ||
+        (CASE === "compiler-output" && args.at(-1) === "tsconfig.build.json")) {
+      appendFileSync(TRACE, CASE === "cleaner-output" ? "clean\\n" : "compile\\n");
+      return exec(process.execPath, ["-e", "console.log('fixture-stdout');console.error('fixture-stderr');process.exitCode = 1"], options);
+    }
+    if (args.at(-1) === "tsconfig.build.json") {
+      appendFileSync(TRACE, "compile\\n");
+      if (CASE === "head-only") exec("git", ["update-ref", "HEAD", ALTERNATE_HEAD], options);
+      if (CASE === "status-only") renameSync("src/hidden-untracked-source.ts", "src/other-untracked-source.ts");
+    }
+    if (file === "git") {
+      const query = args[1];
+      if (query === "rev-parse") {
+        sample = first ? "start" : "end";
+        first = false;
+        if (sample === "end" && readdirSync("build/skill").some((dir) =>
+          existsSync(join("build/skill", dir, "wash", "SHA256SUMS")))) appendFileSync(TRACE, "staged\\n");
+      }
+      appendFileSync(TRACE, sample + ":" + query + "\\n");
+      if (CASE === sample + ":" + query) {
+        return exec(process.execPath, ["-e", "console.error('fixture-private-output');process.exit(1)"], options);
+      }
+      if (CASE === sample + ":invalid-head" && query === "rev-parse") return Buffer.from("1234567\\n");
+      if (CASE === sample + ":incomplete-status" && query === "status") return Buffer.from("?? fixture-private-path");
+    }
+    return exec(file, args, options);
+  };
+  if (CASE === "promotion") {
+    const rename = fs.rename;
+    fs.rename = async (from, to) => {
+      if (basename(from) === "wash" && from.includes(".wash-stage-")) {
+        appendFileSync(TRACE, "promotion\\n");
+        throw new Error("fixture-private-path");
+      }
+      await rename(from, to);
+    };
+  }
+  if (CASE === "postcommit-cleanup") {
+    const rm = fs.rm;
+    fs.rm = async (path, options) => {
+      if (basename(path).startsWith(".wash-stage-") &&
+          existsSync(join(path, "previous-wash", "SHA256SUMS")) &&
+          !existsSync(join(path, "wash")) && existsSync("build/skill/wash/SHA256SUMS")) {
+        appendFileSync(TRACE, "postcommit-cleanup\\n");
+        throw new Error("fixture-private-path");
+      }
+      await rm(path, options);
+    };
+  }
+  syncBuiltinESMExports();
+}
+`,
+    );
+    const trace = join(temp, "claude-build-trace");
+    const alternateHead = fixtureGit(
+      "commit-tree",
+      "HEAD^{tree}",
+      "-p",
+      "HEAD",
+      "-m",
+      "fixture alternate HEAD",
+    )
+      .toString()
+      .trim();
+    const runSkillFixture = async (scenario, expectedTrace) => {
+      await writeFile(trace, "");
+      const result = spawnSync(
+        process.execPath,
+        [join(builderFixture, "scripts/build-skill.mjs")],
+        {
+          ...fixtureOptions,
+          encoding: "utf8",
+          env: {
+            ...env,
+            NODE_OPTIONS: `--import=${pathToFileURL(interposer).href}`,
+            CASE: scenario,
+            TRACE: trace,
+            ALTERNATE_HEAD: alternateHead,
+          },
+        },
+      );
+      if (result.error) throw result.error;
+      assert.equal(await readFile(trace, "utf8"), `${expectedTrace.join("\n")}\n`, scenario);
+      return result;
+    };
+    const rejectSkillFixture = async (scenario, expectedError, expectedTrace, predecessor) => {
+      const result = await runSkillFixture(scenario, expectedTrace);
+      assert.equal(result.status, 1, scenario);
+      assert.equal(result.stdout, "", scenario);
+      assert.equal(result.stderr, `bundle: ${expectedError}\n`, scenario);
+      if (predecessor)
+        assert.deepEqual(await inventory(skillFixture, skillFiles), predecessor, scenario);
+      else await assert.rejects(lstat(skillFixture), { code: "ENOENT" }, scenario);
+      assert.deepEqual(
+        await readdir(join(builderFixture, "build/skill")),
+        predecessor ? ["wash"] : [],
+        scenario,
+      );
+    };
+    const buildTrace = [
+      "start:rev-parse",
+      "start:status",
+      "compile",
+      "staged",
+      "end:rev-parse",
+      "end:status",
+    ];
+    await rejectSkillFixture("end:status", "source verification failed at build end", buildTrace);
+    execFileSync(process.execPath, [npm, "run", "bundle"], fixtureOptions);
+    await verifySkillFixture(false);
+    const marker = join(builderFixture, "src/hidden-untracked-source.ts");
+    await writeFile(marker, "export {};\n");
+    assert.equal(fixtureGit("status", "--porcelain=v1", "-z").length, 0);
+    execFileSync(process.execPath, [npm, "run", "bundle"], fixtureOptions);
+    const dirtyFixture = await verifySkillFixture(true);
+    for (const [scenario, step] of [
+      ["cleaner-output", "clean"],
+      ["compiler-output", "compile"],
+    ]) {
+      await rejectSkillFixture(
+        scenario,
+        "compilation failed",
+        [...buildTrace.slice(0, 2), step],
+        dirtyFixture,
+      );
+    }
+    const originalHead = fixtureGit("rev-parse", "--verify", "HEAD").toString().trim();
+    const originalStatus = fixtureGit("status", "--porcelain=v1", "--untracked-files=all", "-z");
+    assert.deepEqual(originalStatus, Buffer.from("?? src/hidden-untracked-source.ts\0"));
+    await rejectSkillFixture("head-only", "source changed during build", buildTrace, dirtyFixture);
+    assert.equal(fixtureGit("rev-parse", "--verify", "HEAD").toString().trim(), alternateHead);
+    assert.deepEqual(
+      fixtureGit("status", "--porcelain=v1", "--untracked-files=all", "-z"),
+      originalStatus,
+    );
+    fixtureGit("update-ref", "HEAD", originalHead);
+    await rejectSkillFixture(
+      "status-only",
+      "source changed during build",
+      buildTrace,
+      dirtyFixture,
+    );
+    assert.equal(fixtureGit("rev-parse", "--verify", "HEAD").toString().trim(), originalHead);
+    assert.deepEqual(
+      fixtureGit("status", "--porcelain=v1", "--untracked-files=all", "-z"),
+      Buffer.from("?? src/other-untracked-source.ts\0"),
+    );
+    for (const endpoint of ["start", "end"]) {
+      for (const [scenario, query] of [
+        ["rev-parse", "rev-parse"],
+        ["status", "status"],
+        ["invalid-head", "rev-parse"],
+        ["incomplete-status", "status"],
+      ]) {
+        const expectedTrace = buildTrace.slice(0, buildTrace.indexOf(`${endpoint}:${query}`) + 1);
+        await rejectSkillFixture(
+          `${endpoint}:${scenario}`,
+          `source verification failed at build ${endpoint}`,
+          expectedTrace,
+          dirtyFixture,
+        );
+      }
+    }
+    await rejectSkillFixture(
+      "promotion",
+      "promotion failed",
+      [...buildTrace, "promotion"],
+      dirtyFixture,
+    );
+    await rm(join(builderFixture, "src/other-untracked-source.ts"));
+    const cleanup = await runSkillFixture("postcommit-cleanup", [
+      ...buildTrace,
+      "postcommit-cleanup",
+    ]);
+    assert.equal(cleanup.status, 0, "postcommit cleanup must not fail the build");
+    assert.equal(cleanup.stdout, `${skillFixture}\n`);
+    assert.equal(cleanup.stderr, "bundle: warning: post-promotion cleanup failed\n");
+    const promoted = await verifySkillFixture(false);
+    assert.notEqual(promoted.get("bundle.json"), dirtyFixture.get("bundle.json"));
+    console.log("Claude provenance passed (3 successful builds, 14 refusals)");
+
     const hiddenSource = "packages/pi/hidden-untracked-source.ts";
     await writeFile(join(builderFixture, hiddenSource), "export {};\n");
     assert.equal(
