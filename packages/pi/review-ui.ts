@@ -21,7 +21,7 @@ function bodyLines(body: string, width: number): string[] {
 
 export function reviewUI(ui: ExtensionUIContext): PiCommand["ui"] {
   async function dialog(
-    { signal, viewport }: Parameters<PiCommand["ui"]["select"]>[2],
+    { signal, viewport, current: check }: Parameters<PiCommand["ui"]["select"]>[2],
     make: (
       tui: TUI,
       theme: Theme,
@@ -31,25 +31,35 @@ export function reviewUI(ui: ExtensionUIContext): PiCommand["ui"] {
   ): Promise<string | undefined> {
     if (signal.aborted) return undefined;
     let onAbort: (() => void) | undefined;
+    let closed = false;
+    let remove!: () => void;
+    const removed = new Promise<undefined>((resolve) => {
+      remove = () => resolve(undefined);
+    });
     try {
-      return await ui.custom<string | undefined>(
+      const mounted = ui.custom<string | undefined>(
         (tui, theme, keys, done) => {
-          const component = make(tui, theme, keys, done);
-          onAbort = () => done(undefined);
+          const finish = (value: string | undefined) => {
+            if (closed) return;
+            closed = true;
+            done(value);
+          };
+          const component = make(tui, theme, keys, finish);
+          onAbort = () => finish(undefined);
           if (signal.aborted) onAbort();
           else signal.addEventListener("abort", onAbort, { once: true });
-          const current = () =>
-            !signal.aborted &&
-            tui.terminal.columns === viewport.columns &&
-            tui.terminal.rows === viewport.rows;
+          const fits = () =>
+            tui.terminal.columns === viewport.columns && tui.terminal.rows === viewport.rows;
+          const current = () => !signal.aborted && fits() && (check?.() ?? true);
           let drawn = false;
           let stale = false;
-          const invalidateDisplay = () => {
+          const invalidateDisplay = (displayChanged: boolean) => {
             if (stale) return;
             stale = true;
             queueMicrotask(() => {
-              done(undefined);
-              if (!signal.aborted)
+              if (closed) return;
+              finish(undefined);
+              if (!signal.aborted && displayChanged)
                 ui.notify(
                   "Wash display changed; run /wash again to review the exact plan",
                   "warning",
@@ -65,8 +75,9 @@ export function reviewUI(ui: ExtensionUIContext): PiCommand["ui"] {
               if ("focused" in component) component.focused = value;
             },
             render(width: number) {
+              if (closed) return [];
               if (stale || !current() || width !== viewport.columns) {
-                invalidateDisplay();
+                invalidateDisplay(width !== viewport.columns || !fits());
                 return [];
               }
               const lines = component.render(width);
@@ -75,14 +86,23 @@ export function reviewUI(ui: ExtensionUIContext): PiCommand["ui"] {
             },
             invalidate: () => component.invalidate(),
             handleInput(data: string) {
-              if (!current()) invalidateDisplay();
+              if (closed) return;
+              if (!current()) invalidateDisplay(!fits());
               else if (drawn && !stale) component.handleInput?.(data);
+            },
+            dispose() {
+              // Pi can reset the dialog without done(); don't restore its old editor on reset.
+              if (closed) return;
+              closed = true;
+              remove();
             },
           } satisfies Component & Focusable;
         },
         { blocked: { kind: "question", message: "Wash review" } },
       );
+      return await Promise.race([mounted, removed]);
     } finally {
+      closed = true;
       if (onAbort) signal.removeEventListener("abort", onAbort);
     }
   }
@@ -97,7 +117,10 @@ export function reviewUI(ui: ExtensionUIContext): PiCommand["ui"] {
           render: (width: number) => [
             ...(typeof body === "string" ? bodyLines(body, width) : body),
             "",
-            ...choices.map((choice, i) => `${i === selected ? "> " : "  "}${choice}`),
+            ...choices.map(
+              (choice, i) =>
+                `${Array.isArray(body) ? "@@WASH UI " : ""}${i === selected ? "> " : "  "}${choice}`,
+            ),
           ],
           handleInput(data: string) {
             if (matchesKey(data, "escape") || keys.matches(data, "tui.select.cancel"))
@@ -137,7 +160,9 @@ export function reviewUI(ui: ExtensionUIContext): PiCommand["ui"] {
             ...(safeReview(editor.getExpandedText())
               ? editor.render(width)
               : ["Unsafe input hidden. Undo it or press Esc."]),
-            ...(unsafeInput ? ["Unsafe input was refused. Edit the draft or press Esc."] : []),
+            ...(unsafeInput
+              ? ["Unsafe or oversized input refused. Edit the draft or press Esc."]
+              : []),
             ...bodyLines(hint, width),
           ],
           invalidate: () => editor.invalidate(),
@@ -154,44 +179,76 @@ export function reviewUI(ui: ExtensionUIContext): PiCommand["ui"] {
               if (!unsafeInput) done(editor.getExpandedText());
               return;
             }
-            // Pi 1.6.0 delivers a complete bracketed paste as one input.
+            // Pi 1.6.0 supplies one bracketed paste. Only bounded insertions reach the editor.
             const paste = /^\x1b\[200~([\s\S]*)\x1b\[201~$/.exec(data);
-            const printable =
-              decodeKittyPrintable(data) ??
-              (data.charCodeAt(0) >= 32 && data !== "\x7f" ? data : "");
+            const xterm = /^\x1b\[27;(\d+);(\d+)~$/.exec(data);
+            const codepoint = Number(xterm?.[2]);
+            const modifiedText =
+              xterm &&
+              ((Number(xterm[1]) - 1) & ~(1 | 64 | 128)) === 0 &&
+              codepoint >= 32 &&
+              codepoint <= 0x10ffff
+                ? String.fromCodePoint(codepoint)
+                : undefined;
+            const insertion =
+              paste?.[1] ??
+              (keys.matches(data, "tui.input.newLine") ||
+              data.startsWith("\n") ||
+              data === "\x1b\r" ||
+              data === "\x1b[13;2~" ||
+              (data.includes("\x1b") && data.includes("\r"))
+                ? "\n"
+                : (decodeKittyPrintable(data) ??
+                  modifiedText ??
+                  (matchesKey(data, "shift+space")
+                    ? " "
+                    : data.charCodeAt(0) >= 32 && data !== "\x7f"
+                      ? data
+                      : undefined)));
             const before = editor.getExpandedText();
             if (
-              !safeReview(paste?.[1] ?? printable) ||
-              (!paste && (data.includes("\x1b[200~") || data.includes("\x1b[201~")))
+              (!paste && (data.includes("\x1b[200~") || data.includes("\x1b[201~"))) ||
+              (insertion !== undefined &&
+                (insertion.length + before.length > 8192 ||
+                  Buffer.byteLength(before) + Buffer.byteLength(insertion) > 8192 ||
+                  (before + insertion).split("\n", 121).length > 120 ||
+                  !safeReview(insertion)))
             ) {
               unsafeInput = true;
             } else {
-              // Direct insertion bypasses Pi's paste rewriting and placeholders.
-              if (paste) editor.insertTextAtCursor(paste[1]!);
-              else editor.handleInput(data);
+              if (paste) editor.insertTextAtCursor(insertion!);
+              else if (
+                !keys.matches(data, "tui.editor.yank") &&
+                !keys.matches(data, "tui.editor.yankPop")
+              )
+                editor.handleInput(data);
               if (editor.getExpandedText() !== before) unsafeInput = false;
             }
             tui.requestRender();
           },
         } satisfies Component & Focusable;
       }),
-    async showCorrection(text, options) {
-      const { viewport } = options;
-      const height = reviewHeight(viewport);
-      const rows = layoutRows(text, viewport.columns, visibleWidth);
+    async showCorrection(rows, options) {
+      const height = reviewHeight(options.viewport);
       const last = Math.max(0, rows.length - height);
       await dialog(options, (tui, _theme, keys, done) => {
         let first = 0;
         return {
-          render: () => [
-            "Wash manual copy",
-            "Copy the correction below yourself into a fresh conversation.",
-            "Wash carries over no prefix and creates no session.",
-            "Check the text after pasting, including whitespace and wraps.",
-            `Rows ${first + 1}–${Math.min(first + height, rows.length)}/${rows.length} · ↑/↓ or Page Up/Down · Esc closes`,
-            "",
-            ...rows.slice(first, first + height).map((row) => row.text),
-          ],
+          render: () => {
+            const shown = rows.slice(first, first + height);
+            const ends = shown.map((row, i) =>
+              row.softWrap ? "S" : first + i === rows.length - 1 ? "E" : "L",
+            );
+            return [
+              "@@WASH UI Copy payload yourself into a fresh conversation.",
+              "@@WASH UI Check pasted wraps, whitespace and blank lines.",
+              "@@WASH UI ↑/↓ or Page Up/Down · Esc closes",
+              `@@WASH UI Rows ${first + 1}–${first + shown.length}/${rows.length}`,
+              "@@WASH UI S=soft join, L=hard LF, E=payload end",
+              `@@WASH UI Row ends: ${ends.join(" ")}`,
+              ...shown.map((row) => row.text),
+            ];
+          },
           handleInput(data: string) {
             if (matchesKey(data, "escape") || keys.matches(data, "tui.select.cancel"))
               return done(undefined);

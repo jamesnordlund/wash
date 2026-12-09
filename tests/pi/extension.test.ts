@@ -1,9 +1,23 @@
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, open, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ModuleKind, ScriptTarget, transpileModule } from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  layoutRows,
+  reviewHeight,
+  runPiWash,
+  safeReview,
+  type PiCommand,
+} from "../../src/pi/command.js";
+import type { PiEntry, PiMessage, PiSession } from "../../src/pi/session.js";
+
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof import("node:fs/promises")>();
+  return { ...fs, open: vi.fn(fs.open) };
+});
 
 const checkout = process.cwd();
 const fixtureKey = Symbol.for("wash.pi.extension.fixture");
@@ -72,6 +86,8 @@ type Amend = (profile: Profile, paths: Paths) => void;
 type Command = { handler(args: string, ctx: Record<string, unknown>): Promise<void> };
 
 afterEach(async () => {
+  vi.useRealTimers();
+  vi.mocked(open).mockReset();
   vi.restoreAllMocks();
   while (restore.length) restore.pop()!();
   Reflect.deleteProperty(globalThis, fixtureKey);
@@ -353,7 +369,122 @@ export function reviewUI() { state.reviewUICalls++; return {}; }
   };
   imported.default(pi);
   expect(command).toBeDefined();
-  return { command: command!, ctx, handlers, paths, state };
+  return { command: command!, ctx, handlers, paths, profile, state };
+}
+
+async function handoff(
+  entries: unknown[],
+  draft = "  修正\n\nlast  \n",
+  effective?: (messages: PiMessage[]) => PiMessage[],
+  columns = 100,
+) {
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), "wash-pi-handoff-")));
+  roots.push(cwd);
+  const file = join(cwd, "session.jsonl");
+  const header = { type: "session", id: "session", version: 3, cwd };
+  const saved = entries as PiEntry[];
+  const branch = (leaf: string | null): PiEntry[] => {
+    const entry = saved.find(({ id }) => id === leaf);
+    return entry ? [...branch(entry.parentId), entry] : [];
+  };
+  let leaf = saved.at(-1)!.id;
+  const inMemory = (): PiSession => {
+    let selected = leaf;
+    return {
+      ...manager,
+      getHeader: () => header,
+      getEntries: () => saved,
+      getBranch: (id = selected) => branch(id),
+      branch: (id) => {
+        selected = id;
+      },
+      buildSessionContext: () => {
+        const messages = branch(selected).flatMap(({ message }) => (message ? [message] : []));
+        return {
+          messages: effective?.(messages) ?? messages,
+          thinkingLevel: "off",
+          model: "config",
+        };
+      },
+      appendMessage: () => {
+        throw new Error("unexpected write");
+      },
+      createBranchedSession: () => {
+        throw new Error("unexpected write");
+      },
+      buildSessionProjection: () => {
+        throw new Error("unexpected projection");
+      },
+    };
+  };
+  const manager = {
+    getSessionId: () => header.id,
+    getSessionDir: () => cwd,
+    getSessionFile: () => file,
+    getLeafId: () => leaf,
+    getBranch: () => branch(leaf),
+  };
+  const bytes = [header, ...entries].map((entry) => JSON.stringify(entry)).join("\n") + "\n";
+  await writeFile(file, bytes);
+  const select = vi.fn<PiCommand["ui"]["select"]>(async (_body, choices) => choices[1]);
+  const editor = vi.fn<PiCommand["ui"]["editor"]>(async () => draft);
+  const showCorrection = vi.fn<PiCommand["ui"]["showCorrection"]>(async () => {});
+  const notify = vi.fn();
+  const viewport = { columns, rows: 22 };
+  const segmenter = new Intl.Segmenter();
+  const ctx: PiCommand = {
+    mode: "tui",
+    hasUI: true,
+    cwd,
+    sessionManager: manager,
+    isIdle: () => true,
+    ui: {
+      select,
+      editor,
+      showCorrection,
+      notify,
+      visibleWidth: (text) =>
+        [...segmenter.segment(text)].reduce(
+          (width, { segment }) =>
+            width + (/^\p{Mark}+$/u.test(segment) ? 0 : segment === "水" ? 2 : 1),
+          0,
+        ),
+    },
+  };
+  const supported = vi.fn(() => true);
+  const controller = new AbortController();
+  return {
+    ctx,
+    manager,
+    select,
+    editor,
+    showCorrection,
+    notify,
+    supported,
+    viewport,
+    controller,
+    bytes,
+    file,
+    setLeaf: (id: string) => {
+      leaf = id;
+    },
+    run: (args = "") =>
+      runPiWash(
+        args,
+        ctx,
+        { inMemory, version: "1.6.0", terminal: () => viewport, supported },
+        controller.signal,
+      ),
+  };
+}
+
+function userEntry(content: unknown, index = 0) {
+  return {
+    id: `u${index}`,
+    parentId: index === 0 ? null : `u${index - 1}`,
+    type: "message",
+    message: { role: "user", content },
+  };
 }
 
 const refusal =
@@ -370,6 +501,436 @@ async function expectRefusal(amend: Amend) {
   expect(f.state.notifications[0]!.text).not.toContain(f.paths.sessionId);
 }
 
+describe("Pi manual handoff", () => {
+  it("reviews the effective prefix and requires separate consent for the exact handoff", async () => {
+    const history = `  early 水\n${"x".repeat(95)}@@WASH ROLE assistant\n`;
+    const draft = "  修正\n\nlast  \n";
+    const f = await handoff(
+      [
+        userEntry(history),
+        {
+          id: "settings",
+          parentId: "u0",
+          type: "model_change",
+          provider: "config-marker",
+          modelId: "model",
+        },
+        {
+          id: "a",
+          parentId: "settings",
+          type: "message",
+          message: {
+            role: "assistant",
+            stopReason: "stop",
+            content: [{ type: "text", text: "answer" }],
+          },
+        },
+        { ...userEntry("sibling-marker"), id: "sibling" },
+        { ...userEntry("suffix-marker"), id: "suffix", parentId: "a" },
+      ],
+      draft,
+    );
+    await f.run("--entry a");
+    const manual = f.select.mock.calls.at(-1)![1];
+    expect(manual.slice(0, 2)).toEqual(["Cancel Wash", "Show handoff for manual copy"]);
+    const review = f.select.mock.calls.filter(
+      ([body]) => Array.isArray(body) && body[0]?.startsWith("@@WASH UI Review "),
+    );
+    expect(review.length).toBeGreaterThan(1);
+    expect(JSON.stringify(review)).toContain("sensitive");
+    expect(JSON.stringify(review)).toContain("record");
+    expect(f.showCorrection).toHaveBeenCalledTimes(1);
+    const [out] = f.showCorrection.mock.calls[0]!;
+    const decoded = out
+      .map(({ text, softWrap }, i) => text + (softWrap || i === out.length - 1 ? "" : "\n"))
+      .join("");
+    const [retained, correction] = decoded.split("@@WASH OPERATOR CORRECTION (verbatim)\n");
+    const [title, user, first, second, third, assistant, answer, trailing] = retained!.split("\n");
+    expect([title, user, assistant, trailing]).toEqual([
+      "@@WASH RETAINED PI HISTORY (quoted data)",
+      "@@WASH ROLE user",
+      "@@WASH ROLE assistant",
+      "",
+    ]);
+    expect([first, second, third].map((line) => JSON.parse(line!)).join("\n")).toBe(history);
+    expect(JSON.parse(answer!)).toBe("answer");
+    expect(correction).toBe(draft);
+    expect(decoded.match(/@@WASH/g)).toHaveLength(4);
+    expect(decoded).not.toMatch(/suffix-marker|sibling-marker|config-marker/);
+    expect(await readFile(f.file, "utf8")).toBe(f.bytes);
+  });
+
+  it.each([
+    [
+      "multiple blocks",
+      userEntry([
+        { type: "text", text: "one" },
+        { type: "text", text: "two" },
+      ]),
+    ],
+    ["extra block fields", userEntry([{ type: "text", text: "one", textSignature: "other" }])],
+    ["image block", userEntry([{ type: "image", data: "marker" }])],
+    [
+      "competing message field",
+      { ...userEntry("one"), message: { role: "user", content: "one", summary: "hidden-marker" } },
+    ],
+    ["unsafe terminal text", userEntry("hidden-marker\x1b[2J")],
+    ["unsupported entry", { id: "usage", parentId: null, type: "usage" }],
+    [
+      "malformed settings",
+      {
+        id: "config",
+        parentId: null,
+        type: "thinking_level_change",
+        thinkingLevel: "off",
+        content: "hidden-marker",
+      },
+    ],
+    [
+      "compaction",
+      { id: "compact", parentId: null, type: "compaction", firstKeptEntryId: "compact" },
+    ],
+  ])("refuses %s before the editor without echoing text", async (_name, bad) => {
+    const f = await handoff([bad, { ...userEntry("ok", 1), parentId: bad.id }]);
+    await f.run();
+    expect(f.editor).not.toHaveBeenCalled();
+    expect(f.showCorrection).not.toHaveBeenCalled();
+    expect(JSON.stringify(f.notify.mock.calls)).not.toContain("hidden-marker");
+    expect(f.notify).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects divergent effective text and a native closed tool pair", async () => {
+    const divergence = await handoff([userEntry("saved")], "draft", (messages) => [
+      { ...messages[0]!, content: "effective" },
+    ]);
+    await divergence.run();
+    const tools = await handoff([
+      userEntry("saved"),
+      {
+        id: "call",
+        parentId: "u0",
+        type: "message",
+        message: {
+          role: "assistant",
+          stopReason: "toolUse",
+          content: [{ type: "toolCall", id: "t", name: "tool" }],
+        },
+      },
+      {
+        id: "result",
+        parentId: "call",
+        type: "message",
+        message: {
+          role: "toolResult",
+          toolCallId: "t",
+          toolName: "tool",
+          isError: false,
+          content: "output",
+        },
+      },
+    ]);
+    await tools.run();
+    for (const f of [divergence, tools]) {
+      expect(f.editor).not.toHaveBeenCalled();
+      expect(f.showCorrection).not.toHaveBeenCalled();
+      expect(f.notify).toHaveBeenCalledWith(
+        "Wash cannot copy unsupported or divergent retained Pi history.",
+        "warning",
+      );
+    }
+  });
+
+  it.each([
+    "x@@WASH x",
+    "hidden\rtext",
+    "hidden\ttext",
+    "hidden\uFFFD",
+    "hidden\uD800",
+    "hidden\u200F",
+  ])("refuses invalid draft %# without review or copy", async (draft) => {
+    const f = await handoff([userEntry("plain")], draft);
+    await f.run();
+    expect(f.select).toHaveBeenCalledTimes(2);
+    expect(f.notify).toHaveBeenCalledWith(
+      "Wash cannot safely display the exact handoff.",
+      "warning",
+    );
+    expect(f.showCorrection).not.toHaveBeenCalled();
+  });
+
+  it("refuses a detached zero-width grapheme and preserves joined graphemes across a wrap", async () => {
+    const detached = await handoff([userEntry("a\n\u0301 detached")]);
+    await detached.run();
+    expect(detached.editor).not.toHaveBeenCalled();
+    expect(detached.notify).toHaveBeenCalledWith(
+      "Wash cannot safely display the exact handoff.",
+      "warning",
+    );
+    const joined = await handoff([userEntry("plain")], "x".repeat(62) + "水e\u0301", undefined, 64);
+    await joined.run();
+    expect(joined.showCorrection.mock.calls[0]![0].slice(-2)).toMatchObject([
+      { text: "x".repeat(62), softWrap: true },
+      { text: "水e\u0301", softWrap: false },
+    ]);
+  });
+
+  it.each([-1, 0, 1])("enforces inclusive combined limits (boundary offset %s)", async (offset) => {
+    const overhead = Buffer.byteLength(
+      '@@WASH RETAINED PI HISTORY (quoted data)\n@@WASH ROLE user\n""\n@@WASH OPERATOR CORRECTION (verbatim)\n',
+    );
+    const cases = [
+      [Array.from({ length: 64 + offset }, (_, i) => userEntry("text", i)), "draft"],
+      [[userEntry("x".repeat(16384 - overhead - 8192 + offset))], "d".repeat(8192)],
+      [[userEntry("text")], "水".repeat(2730) + "x".repeat(2 + offset)],
+      [[userEntry("text")], "d" + "\n".repeat(119 + offset)],
+      [[userEntry("h\n".repeat(220 + offset) + "h")], "d"],
+    ] as const;
+    for (const [items, draft] of cases) {
+      const f = await handoff([...items], draft, undefined, 250);
+      await f.run();
+      expect(f.showCorrection).toHaveBeenCalledTimes(offset <= 0 ? 1 : 0);
+      if (offset > 0)
+        expect(f.notify).toHaveBeenCalledWith(
+          "Wash handoff exceeds its message, byte or display row limits.",
+          "warning",
+        );
+    }
+  });
+
+  it("requires every page anew after editing and re-cutting; cancel never reveals the handoff", async () => {
+    const f = await handoff([userEntry("early"), userEntry("more\n".repeat(15), 1)]);
+    f.editor.mockResolvedValueOnce("first draft").mockResolvedValueOnce("second draft");
+    const action = ["Edit full correction", "Browse cuts again", "Previous cut", "Cancel Wash"];
+    f.select.mockImplementation(async (body, choices) => {
+      const heading = Array.isArray(body) ? body[0]! : body;
+      if (action.length > 2 && heading.startsWith("@@WASH UI Review 2/")) return action.shift();
+      if (action[0] === "Previous cut" && choices.includes(action[0])) return action.shift();
+      if (action[0] === "Cancel Wash" && choices.includes("Show handoff for manual copy"))
+        return action.shift();
+      return choices[1];
+    });
+    await f.run();
+    expect(action).toEqual([]);
+    expect(f.editor).toHaveBeenCalledTimes(3);
+    expect(
+      f.select.mock.calls.filter(
+        ([body]) => Array.isArray(body) && body[0]?.startsWith("@@WASH UI Review 1/"),
+      ),
+    ).toHaveLength(3);
+    expect(f.showCorrection).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "settings",
+    "unverifiable profile",
+    "manager",
+    "busy",
+    "viewport",
+    "leaf",
+    "sibling bytes",
+  ])("checks %s again after consent and before copy", async (change) => {
+    const f = await handoff([userEntry("sibling-a"), { ...userEntry("active"), id: "active" }]);
+    f.select.mockImplementation(async (_body, choices) => {
+      if (choices.includes("Show handoff for manual copy")) {
+        if (change === "settings") f.supported.mockReturnValue(false);
+        if (change === "unverifiable profile")
+          f.supported.mockImplementation(() => {
+            throw new Error("Wash private");
+          });
+        if (change === "manager") f.ctx.sessionManager = { ...f.manager };
+        if (change === "busy") f.ctx.isIdle = () => false;
+        if (change === "viewport") f.viewport.columns--;
+        if (change === "leaf") f.setLeaf("u0");
+        if (change === "sibling bytes")
+          await writeFile(f.file, f.bytes.replace("sibling-a", "sibling-b"));
+      }
+      return choices[1];
+    });
+    await f.run();
+    expect(f.notify).toHaveBeenCalledWith(
+      "Wash review is stale or unverifiable. Run /wash again.",
+      "warning",
+    );
+    expect(f.showCorrection).not.toHaveBeenCalled();
+  });
+
+  it("renders captured dialogs locally, bounds editor paste and stops drawing after close or resize", async () => {
+    const inserted = vi.fn();
+    const forwarded = vi.fn();
+    const fx = {
+      layoutRows,
+      reviewHeight,
+      safeReview,
+      getSelectListTheme: () => ({}),
+      Editor: class {
+        text = "";
+        setText(text: string) {
+          this.text = text;
+        }
+        getExpandedText() {
+          return this.text;
+        }
+        insertTextAtCursor(text: string) {
+          inserted(text);
+          this.text += text;
+        }
+        handleInput(data: string) {
+          forwarded(data);
+        }
+        render() {
+          return [this.text];
+        }
+      },
+      visibleWidth: (text: string) => [...text].length,
+      matchesKey: (data: string, key: string) => data === key,
+      decodeKittyPrintable: () => undefined,
+    };
+    Reflect.set(globalThis, fixtureKey, fx);
+    const source = await readFile("packages/pi/review-ui.ts", "utf8");
+    const compiled = transpileModule(source, {
+      compilerOptions: { module: ModuleKind.ESNext, target: ScriptTarget.ES2022 },
+    }).outputText.replace(
+      /^import \{([\s\S]*?)\} from "[^"]+";$/gm,
+      'const {$1} = globalThis[Symbol.for("wash.pi.extension.fixture")];',
+    );
+    const { reviewUI } = (await import(`data:text/javascript,${encodeURIComponent(compiled)}`)) as {
+      reviewUI(ui: unknown): PiCommand["ui"];
+    };
+    const viewport = { columns: 64, rows: 22 };
+    const tui = { terminal: { ...viewport }, requestRender: vi.fn() };
+    const keys = { matches: (data: string, key: string) => data === key, getKeys: () => [] };
+    const notify = vi.fn();
+    let component!: {
+      render(width: number): string[];
+      handleInput(data: string): void;
+      capturesViewportInput: boolean;
+      dispose(): void;
+    };
+    const status = vi.fn();
+    const ui = reviewUI({
+      custom: (factory: (...args: unknown[]) => typeof component, options: unknown) =>
+        new Promise((done) => {
+          status(options);
+          component = factory(tui, { fg: (_color: string, text: string) => text }, keys, done);
+        }),
+      notify,
+    });
+    const controller = new AbortController();
+    const options = { signal: controller.signal, viewport };
+    const select = ui.select(
+      ["@@WASH UI Review 1/1", '"quoted-only"'],
+      ["Cancel Wash", "Acknowledge this page"],
+      options,
+    );
+    expect(component.capturesViewportInput).toBe(true);
+    component.handleInput("tui.select.down"); // not drawn yet
+    expect(component.render(64)).toContain("@@WASH UI > Cancel Wash");
+    component.handleInput("tui.select.down");
+    component.handleInput("tui.select.confirm");
+    expect(await select).toBe("Acknowledge this page");
+    expect(component.render(64)).toEqual([]);
+
+    const editor = ui.editor("Correction", "d".repeat(8191), options);
+    component.render(64);
+    component.handleInput("\x1b[200~水\x1b[201~");
+    expect(inserted).not.toHaveBeenCalled();
+    expect(component.render(64).join("\n")).toContain("oversized input refused");
+    component.handleInput("\x1b[27;2;27700~"); // xterm encoded wide input
+    expect(forwarded).not.toHaveBeenCalled();
+    component.handleInput("ctrl+g");
+    component.handleInput("tui.input.copy");
+    expect(forwarded).not.toHaveBeenCalled();
+    component.handleInput("\x1b[200~x\x1b[201~");
+    component.handleInput("tui.input.submit");
+    expect(await editor).toBe("d".repeat(8191) + "x");
+    expect(inserted).toHaveBeenCalledExactlyOnceWith("x");
+
+    const payload = `${"q".repeat(65)}\n  draft  \n`;
+    const copy = ui.showCorrection(layoutRows(payload, 63, fx.visibleWidth), options);
+    const rendered = component.render(64);
+    expect(rendered).toContain("@@WASH UI Row ends: S L L E");
+    expect(rendered.slice(-4)).toEqual(["q".repeat(63), "qq", "  draft  ", ""]);
+    expect(rendered.every((row) => fx.visibleWidth(row) <= 64)).toBe(true);
+    expect(rendered.join("\n")).not.toContain("\x1b]52");
+    tui.terminal.columns--;
+    component.handleInput("down");
+    expect(component.render(64)).toEqual([]);
+    await copy;
+    expect(component.render(64)).toEqual([]);
+    tui.terminal.columns = 64;
+    const removed = ui.showCorrection(layoutRows(payload, 63, fx.visibleWidth), options);
+    const unmounted = component;
+    unmounted.dispose();
+    await removed;
+    expect(unmounted.render(64)).toEqual([]);
+    expect(status.mock.calls.map(([value]) => value)).toEqual(
+      Array(4).fill({ blocked: { kind: "question", message: "Wash review" } }),
+    );
+  });
+
+  it("dismisses the open copy on a same-length sibling change and clears its polls", async () => {
+    const f = await handoff([userEntry("sibling-a"), { ...userEntry("active"), id: "active" }]);
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    f.showCorrection.mockImplementation(async (_rows, { signal, current }) => {
+      expect(current?.()).toBe(true);
+      const aborted = new Promise<void>((resolve) =>
+        signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+      await writeFile(f.file, f.bytes.replace("sibling-a", "sibling-b"));
+      await vi.advanceTimersByTimeAsync(500);
+      await aborted;
+      expect(current?.()).toBe(false);
+    });
+    await f.run();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(f.notify).toHaveBeenCalledWith(
+      "Wash review is stale or unverifiable. Run /wash again.",
+      "warning",
+    );
+  });
+
+  it("expires from the pre-open sample despite a pending poll, and ignores late completion", async () => {
+    const nativeOpen = vi.mocked(open).getMockImplementation()!;
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const f = await handoff([userEntry("prior")]);
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    f.showCorrection.mockImplementation(async (_rows, { signal, current }) => {
+      vi.mocked(open)
+        .mockClear()
+        .mockImplementation(async (...args) => {
+          entered();
+          await blocked;
+          return nativeOpen(...args);
+        });
+      expect(current?.()).toBe(true);
+      await vi.advanceTimersByTimeAsync(500);
+      await started;
+      expect(open).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1499);
+      expect(signal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(signal.aborted).toBe(true);
+      expect(current?.()).toBe(false);
+    });
+    await f.run();
+    release();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(f.notify).toHaveBeenCalledWith(
+      "Wash review is stale or unverifiable. Run /wash again.",
+      "warning",
+    );
+  });
+});
+
 describe("Pi extension supported preview boundary", () => {
   it("keeps /wash registered and passes only preview inputs for the exact profile", async () => {
     const f = await fixture();
@@ -384,8 +945,26 @@ describe("Pi extension supported preview boundary", () => {
     expect(f.state.notifications).toEqual([]);
     expect(f.state.identityReads).toEqual(["getSessionId", "getSessionDir"]);
     const host = f.state.runCalls[0]![2] as Record<string, unknown>;
-    expect(Object.keys(host).sort()).toEqual(["inMemory", "terminal", "version"]);
+    expect(Object.keys(host).sort()).toEqual(["inMemory", "supported", "terminal", "version"]);
     expect(host.version).toBe("1.6.0");
+  });
+
+  it("supplies a live launch predicate and hides raw native diagnostics", async () => {
+    const f = await fixture();
+    f.state.runImplementation = async (...args) => {
+      const host = args[2] as { supported(): boolean };
+      expect(host.supported()).toBe(true);
+      f.profile.settings = { ...(f.profile.settings as object), tuiMode: "inline" };
+      expect(host.supported()).toBe(false);
+      f.profile.settingsThrows = true;
+      expect(host.supported()).toBe(false);
+      throw new Error("Wash native diagnostic contains private data");
+    };
+    await f.command.handler("", f.ctx);
+    expect(f.state.notifications).toEqual([
+      { text: "Wash could not complete this review", kind: "error" },
+    ]);
+    expect(f.state.sourceReads).toEqual([]);
   });
 
   it("keeps concurrency and resize interruption command-local", async () => {
@@ -436,7 +1015,7 @@ describe("Pi extension supported preview boundary", () => {
       "Resume:",
     ])
       expect(command).not.toContain(marker);
-    expect(command).toContain("Show correction for manual copy");
+    expect(command).toContain("Show handoff for manual copy");
     for (const marker of [
       "operatorPublicationCleared",
       "armedRevision",

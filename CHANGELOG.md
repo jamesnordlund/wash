@@ -11,7 +11,7 @@ Root, Claude, and Pi use the coordinated `0.2.0` identity. The Codex manual-hand
 
 ### Added
 
-- Pi `/wash` for the exact Pi 1.6.0/macOS restricted local profile: active-branch cut browsing, a full user-authored multiline correction editor, complete review, and an explicit **Show correction for manual copy** view. Unsupported or undetectable launches refuse before Wash saved-session source access.
+- Pi `/wash` for the exact Pi 1.6.0/macOS restricted local offline fullscreen profile: choose an active-branch cut and review the full supported plain-text user and assistant history retained through that cut, together with your own multiline correction. Then explicitly select **Show handoff for manual copy** to display both as plain text for manual copying into a fresh chat. Unsupported or undetectable launches refuse before Wash saved-session source access.
 - The Pi artifact now carries `bundle.json` and complete `SHA256SUMS` identity inputs. Native publication remains disabled because Pi may render saved fields before Wash can establish a safe review surface.
 - Optional Codex plugin `0.1.0` with `$wash-handoff:wash-handoff` for a user-reviewed draft and manual paste into a fresh chat. The exact Codex 0.172.0 loopback smoke is mechanics-only; the retained grounding rubrics are prospective and not executed.
 - Documentation for separately invoking the existing clean-candidate commands, capturing final Claude/Pi manifests and checksums plus a complete Codex file inventory/digests, preserving evidence-category boundaries, and manually aggregating requester-only Gate 5 evidence.

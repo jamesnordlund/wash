@@ -131,7 +131,7 @@ export default function wash(pi: ExtensionAPI) {
     }
   };
   pi.registerCommand("wash", {
-    description: "Offline cut and correction preview for the active saved Pi session",
+    description: "Offline manual-copy review for the active saved Pi session",
     handler: async (args, ctx) => {
       if (!matches(ctx)) {
         ctx.ui.notify(
@@ -169,6 +169,7 @@ export default function wash(pi: ExtensionAPI) {
           {
             inMemory,
             version: VERSION,
+            supported: () => matches(ctx),
             terminal: () => ({ columns: process.stdout.columns, rows: process.stdout.rows }),
           },
           controller.signal,
@@ -176,14 +177,7 @@ export default function wash(pi: ExtensionAPI) {
       } catch (error) {
         if (controller.signal.aborted && error === controller.signal.reason)
           ctx.ui.notify("Wash review interrupted. Run /wash to review again.", "warning");
-        else {
-          // Native errors can include paths or untrusted text.
-          const message =
-            error instanceof Error && /^(?:Wash |Pi |Pi's |Expand |No )/.test(error.message)
-              ? error.message
-              : "Wash could not complete this review";
-          ctx.ui.notify(message, "error");
-        }
+        else ctx.ui.notify("Wash could not complete this review", "error");
       } finally {
         process.stdout.off("resize", interrupt);
         process.stdin.off("end", interrupt);

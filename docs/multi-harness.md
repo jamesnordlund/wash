@@ -55,13 +55,31 @@ These restrictions define the only covered preview profile; they are not a gener
 
 ## Preview an active saved session
 
-1. In the idle Pi UI, enter `/wash`. Browse cuts on the active saved branch and check retained/omitted counts and nearby excerpts. Wash does not select a source by recency. Some cuts are unavailable when a supported prefix or closed tool pairs cannot be established.
-2. Open **Edit full correction** and write the full multiline draft yourself. The editor is in memory and does not support external-editor actions. Read each preview page and verify the source, workspace, cut, and correction. If the display is too small or the source changes, cancel and start again.
-3. After reviewing every page, choose **Show correction for manual copy**. Wash displays the correction; it does not copy, save, inject, or send it. Copy it yourself and verify the pasted text, including whitespace and wraps.
+Use `/wash` to carry the conversation up to a cut, plus your correction, into a fresh chat as plain text. The handoff includes the full supported user and assistant messages Pi loads at the cut, in order and with their roles. It is not a summary, cut excerpts, or raw session data. Later turns, sibling branches, and settings are not included.
 
-The workspace advisory is separate from the correction. Preview does not launch Git and cannot establish that the workspace is clean or reverted. Wash renders its review in the local component rather than Pi's OSC 7501 program-status text, but terminal logging/recording and Pi's earlier host rendering remain outside Wash's confidentiality guarantee.
+1. In the idle Pi UI, enter `/wash`. Browse cuts on the active saved branch, check the retained and omitted counts and nearby excerpts, then choose **Use this cut**. Wash does not select a source by recency. A browsable cut is not necessarily eligible for a handoff.
+2. Read the workspace advisory, then choose **Edit full correction** and write the full correction yourself. The multiline draft stays in memory; external-editor actions are not supported. The advisory does not run Git or tell you whether the workspace is clean or reverted.
+3. Check the source, revision, directory, workspace, active leaf, and cut. Read all the history and the correction, which is quoted for review only. Choose **Acknowledge this page** on every page. When the separate choice appears, select **Show handoff for manual copy** only if you want to expose the copy view. Neither submitting the draft nor acknowledging review pages opens that view. Editing the correction or choosing another cut resets review progress.
 
-Native Pi publication remains held. The shipping bundle contains no publication writer or callable publication path and no automatic cut selector, suggestion/model provider, evaluator, or draft injector. The supported flow makes no provider request and writes no session, audit, clone, correction, or workspace content.
+**Use trusted text and cancel if anything is sensitive.** Wash cannot reliably detect secrets, including credentials pasted into a message. Wash displays the review locally, not in Pi's program-status text, and does not itself save, copy, or send the handoff. This is not a special privacy mode: normal Pi and terminal selection, clipboard shortcuts, debug actions, screen dumps, and recording can still capture text. Pi can also render the saved session before Wash opens.
+
+### What fits in a handoff
+
+- The saved prefix through the cut must match what Pi loads there, message for message. User messages may be plain strings or a single plain-text block. Assistant messages must end normally (`stopReason: "stop"`) and contain exactly one plain-text block. Ordinary model and thinking-level changes may be present as settings-only records; they are not copied. Tools (even matched calls and results), images or attachments, multiple or non-text blocks, compaction, context edits, and other unsupported or ambiguous retained entries are refused.
+- All limits apply together: **32 MiB per saved-session read**, **64 retained messages**, **8,192 UTF-8 bytes and 120 logical lines for the correction** (counting a final empty line), and **16 KiB for the entire formatted handoff**, including labels and escapes. At the current terminal size, the review and copy views must each fit within **240 body rows** after wrapping; the review also counts the source details and warning. An individually valid correction can still exceed the combined limits.
+- The correction must not be blank or contain literal `@@WASH`. Wash refuses unsafe text (such as tabs, carriage returns, and terminal controls) or text it cannot lay out safely. Refusal gives a reason without echoing unsafe content, with no partial handoff or correction-only fallback.
+
+Cancel at any stage if you do not want to continue. Wash checks freshness before and during copy display. If the source changes (even in omitted or sibling history), the terminal resizes, or Wash can no longer verify the review or required Pi state, it will not open the copy view or will dismiss it if already open. Run `/wash` again and complete a fresh review and separate choice. Dismissal cannot take back text you have already seen or copied.
+
+### Copy into a fresh chat
+
+Use Up/Down or Page Up/Page Down to scroll the copy view. Select and copy the payload with your normal Pi or terminal controls. Start at `@@WASH RETAINED PI HISTORY (quoted data)`, keep each `@@WASH ROLE` line and its quoted history lines, and include `@@WASH OPERATOR CORRECTION (verbatim)` and the correction through the end. History uses one JSON string per original line (a literal `@` is written as `\u0040`); leave that quoting intact. The correction in this view is verbatim. Do not copy `@@WASH UI` headers or row guides. If you copy in sections, use the row numbers to avoid duplicating or skipping lines.
+
+Paste into a fresh chat's input without sending. Check against the copy view: `S` means join the next row without adding a newline, `L` means keep a real newline, and `E` marks the end with no added newline. Preserve blank lines, including a final empty line if present, and check significant leading and trailing spaces against any padding your terminal copied. Terminal selection can add wraps or trim spaces; if you cannot verify the pasted text, do not send it. Press Esc to close the copy view.
+
+There is no native Pi recovery or continuation: the pasted text does not reopen, clone, or import a session. The shipping bundle contains no publication writer or callable publication path and no automatic cut selector, suggestion/model provider, evaluator, or draft injector. Wash makes no provider request and writes no session, audit, clone, correction, or workspace content.
+
+The installed Pi 1.6.0/macOS candidate smoke checked the displayed handoff and its wrapping, not what a terminal puts on the clipboard. This is separate from the earlier correction-only preview smoke and experimental native-recovery trials. It does not establish native recovery or model quality.
 
 ## Manual Codex handoff
 

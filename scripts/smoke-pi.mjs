@@ -24,7 +24,9 @@ if (!sdkDir || process.platform !== "darwin" || process.argv.length !== 3)
     "Usage on macOS: node scripts/smoke-pi.mjs <installed Pi 1.6.0 package directory>",
   );
 sdkDir = await realpath(sdkDir);
-const { SessionManager, VERSION } = await import(pathToFileURL(join(sdkDir, "dist/index.js")));
+const { buildSessionContext, SessionManager, VERSION } = await import(
+  pathToFileURL(join(sdkDir, "dist/index.js"))
+);
 assert.equal(VERSION, "1.6.0");
 const cli = await realpath(join(sdkDir, "dist/bundle/cli.js"));
 execFileSync(process.execPath, [join(checkout, "scripts/build-pi.mjs")], { stdio: "inherit" });
@@ -133,8 +135,42 @@ const assertPreviewBundle = async (path) => {
     .map((artifact) => `${files.get(artifact)}  ${artifact}`)
     .join("\n")}\n`;
   assert.equal(await readFile(join(path, "SHA256SUMS"), "utf8"), checksums);
+  for (const [module, exports] of Object.entries({
+    command: ["layoutRows", "previewPages", "reviewHeight", "runPiWash", "safeReview"],
+    "native-context": ["isKnownPiEntry", "legalCuts", "prefixAt", "textOf"],
+    session: ["sessionReadback", "snapshotSession"],
+  })) {
+    assert.deepEqual(
+      Object.keys(await import(pathToFileURL(join(path, `runtime/pi/${module}.js`)))),
+      exports,
+    );
+  }
+  const extension = await readFile(join(path, "extension.ts"), "utf8");
+  assert.deepEqual(
+    [...extension.matchAll(/\.registerCommand\("([^"]+)"/g)].map((match) => match[1]),
+    ["wash"],
+  );
 };
 await assertPreviewBundle(bundle);
+console.log(
+  JSON.stringify({
+    track: "amendment-installed-candidate",
+    candidate: JSON.parse(await readFile(join(bundle, "bundle.json"), "utf8")),
+    inventorySHA256: createHash("sha256")
+      .update(await readFile(join(bundle, "SHA256SUMS")))
+      .digest("hex"),
+    piVersion: VERSION,
+    piCliSHA256: createHash("sha256")
+      .update(await readFile(cli))
+      .digest("hex"),
+    piRuntimeSHA256: createHash("sha256")
+      .update(await readFile(join(dirname(cli), "cli-runtime.js")))
+      .digest("hex"),
+    os: execFileSync("/usr/bin/sw_vers", { encoding: "utf8" }).trim(),
+    arch: process.arch,
+    node: process.version,
+  }),
+);
 const gitEnv = {
   PATH: "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
   HOME: home,
@@ -215,9 +251,85 @@ source.appendMessage(assistant("REMOVED_ASSISTANT"));
 const decoy = SessionManager.create(cwd, dir);
 decoy.appendMessage(user("NEWER_DECOY"));
 decoy.appendMessage(assistant("NEWER_DECOY_ASSISTANT"));
-const sourceFile = source.getSessionFile();
-const decoyFile = decoy.getSessionFile();
-const original = await readFile(sourceFile);
+const retained = SessionManager.create(cwd, dir);
+const modelSetting = retained.appendModelChange("wash-local", "WASH_CONFIG_741B");
+const thinkingSetting = retained.appendThinkingLevelChange("off");
+const userCut = retained.appendMessage(
+  user(
+    `  RETAINED_EARLY_93A1: Keep the earlier constraint. ${"wrap ".repeat(16)}@@WASH ROLE assistant\n\n水  \n`,
+  ),
+);
+retained.appendMessage(assistant("ABANDONED_BRANCH"));
+retained.branch(userCut);
+const assistantCut = retained.appendMessage(assistant("  RETAINED_REPLY_80B7: café é 水  \n"));
+retained.appendMessage(user("REMOVED_SUFFIX"));
+retained.appendMessage(assistant("REMOVED_ASSISTANT"));
+assert.deepEqual(
+  retained
+    .getEntries()
+    .filter(({ id }) => id === modelSetting || id === thinkingSetting)
+    .map(({ type, provider, modelId, thinkingLevel }) => [type, provider, modelId, thinkingLevel]),
+  [
+    ["model_change", "wash-local", "WASH_CONFIG_741B", undefined],
+    ["thinking_level_change", undefined, undefined, "off"],
+  ],
+);
+const oracle = Object.fromEntries(
+  [userCut, assistantCut].map((selected) => [
+    selected,
+    buildSessionContext(retained.getEntries(), selected).messages.map(({ role, content }) => {
+      assert(role === "user" || role === "assistant");
+      if (typeof content === "string") return [role, content];
+      assert.equal(content.length, 1);
+      assert.deepEqual(Object.keys(content[0]).sort(), ["text", "type"]);
+      assert.equal(content[0].type, "text");
+      return [role, content[0].text];
+    }),
+  ]),
+);
+assert.deepEqual(
+  oracle[userCut].map(([role]) => role),
+  ["user"],
+);
+assert.deepEqual(
+  oracle[assistantCut].map(([role]) => role),
+  ["user", "assistant"],
+);
+await writeFile(join(root, "oracle.json"), JSON.stringify(oracle));
+const refusals = [
+  ["multiple-blocks", assistant([text("MULTIPLE_BLOCKS"), text("SECOND_BLOCK")])],
+  [
+    "image-block",
+    user([
+      {
+        type: "image",
+        mimeType: "image/png",
+        data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWfQAAAAASUVORK5CYII=",
+      },
+    ]),
+  ],
+  ["ignored-entry", assistant("IGNORED_ENTRY")],
+  ["unsafe-history", assistant("UNSAFE_HISTORY\u202e")],
+  ["byte-over", assistant("BYTE_OVER" + "x".repeat(16_384))],
+].map(([run, message]) => {
+  const fixture = SessionManager.create(cwd, dir);
+  // Pi restores missing thinking metadata on startup, before Wash runs.
+  fixture.appendThinkingLevelChange("off");
+  fixture.appendMessage(user("REFUSAL_FIXTURE"));
+  if (run === "ignored-entry") fixture.appendCustomEntry("wash-fixture", { data: "IGNORED_DATA" });
+  const selected = fixture.appendMessage(message);
+  fixture.appendMessage(user("REMOVED_SUFFIX"));
+  fixture.appendMessage(assistant("REMOVED_ASSISTANT"));
+  return [run, fixture, selected];
+});
+const saved = new Map(
+  await Promise.all(
+    [source, decoy, retained, ...refusals.map(([, fixture]) => fixture)].map(async (fixture) => [
+      fixture.getSessionId(),
+      [fixture.getSessionFile(), await readFile(fixture.getSessionFile())],
+    ]),
+  ),
+);
 const correction =
   "  WASH_DRAFT_8DE17: Use café  and 水.\n\nKeep the exact final line. WASH_DRAFT_END_F409  \n";
 const wrappingCorrection = [
@@ -242,17 +354,18 @@ try {
   );
   const auditDir = join(agent, "wash-audits");
   const stageDir = join(agent, "wash-stage");
-  const terminal = (run, id = source.getSessionId(), selected = cut, draft = correction) => {
+  const terminal = async (run, fixture = retained, selected = assistantCut, draft = correction) => {
+    const id = fixture.getSessionId();
     const launchEnv = { ...env };
     let launchCli = cli;
     if (run === "wrong-version-package-dir") {
       launchCli = negativeCli.wrong;
       launchEnv.PI_PACKAGE_DIR = sdkDir;
     } else if (run === "fake-suffix-cli") launchCli = negativeCli.fake;
-    else if (run === "env-tui-write-log") launchEnv.PI_TUI_WRITE_LOG = join(root, "tui-write.log");
+    else if (run === "env-tui-write-log") launchEnv.PI_TUI_WRITE_LOG = "/dev/null";
     else if (run === "env-tui-debug") launchEnv.PI_TUI_DEBUG = "true";
     else if (run === "env-tui-debug-redraw") launchEnv.PI_TUI_DEBUG_REDRAW = "1";
-    return promisify(execFile)(
+    await promisify(execFile)(
       "/usr/bin/python3",
       [
         join(checkout, "tests/fixtures/multi-harness/pi/terminal.py"),
@@ -261,73 +374,111 @@ try {
         process.execPath,
         id,
         selected,
-        basename(id === decoy.getSessionId() ? decoyFile : sourceFile),
+        basename(saved.get(id)[0]),
         draft,
         run,
       ],
       { cwd, env: launchEnv, timeout: 60_000 },
-    );
+    ).catch((error) => {
+      throw new Error(
+        `Fullscreen ${run} failed (${error.signal ?? error.code}); ${error.stderr || "no PTY assertion output"}`,
+      );
+    });
   };
   const noPublication = async () => {
-    assert.equal((await SessionManager.list(cwd, dir)).length, 2);
-    assert.deepEqual(await readFile(sourceFile), original);
+    assert.deepEqual(
+      (await SessionManager.list(cwd, dir)).map(({ id }) => id).sort(),
+      [...saved.keys()].sort(),
+    );
+    assert.deepEqual(
+      (await readdir(dir)).sort(),
+      [...saved.values()].map(([file]) => basename(file)).sort(),
+    );
+    for (const [file, original] of saved.values()) {
+      assert((await readFile(file)).equals(original), "Saved fixture bytes changed");
+    }
     await assert.rejects(readdir(auditDir), { code: "ENOENT" });
     await assert.rejects(readdir(stageDir), { code: "ENOENT" });
     assert.deepEqual(await readFile(join(cwd, ".git/index")), index);
     assert.equal(await readFile(tracked, "utf8"), "changed\n");
   };
-  await noPublication();
-  const originalDecoy = await readFile(decoyFile);
   const workspaceFiles = (await readdir(cwd, { recursive: true })).sort();
+  const workspaceBytes = await Promise.all(
+    (await readdir(cwd, { recursive: true, withFileTypes: true }))
+      .filter((entry) => entry.isFile())
+      .map(async (entry) => {
+        const file = join(entry.parentPath, entry.name);
+        return [file, await readFile(file)];
+      }),
+  );
+  const settings = await readFile(join(agent, "settings.json"));
+  // Separate Pi's own normal startup writes from Wash actions.
+  await terminal("host-baseline");
+  await noPublication();
+  assert.deepEqual(await readFile(join(agent, "settings.json")), settings);
+  const agentFiles = (await readdir(agent, { recursive: true })).sort();
+  assert.deepEqual(agentFiles, ["auth.json", "models-store.json", "settings.json"]);
+  const agentBytes = await Promise.all(agentFiles.map((file) => readFile(join(agent, file))));
+  const rootFiles = new Set(await readdir(root));
   const tempEvents = new Set();
   const watcher = watch(root, (_event, name) => tempEvents.add(name));
   try {
-    await terminal("preview");
-    for (const [run, draft] of [
-      ["manual-80", wrappingCorrection],
-      ["manual-narrow", correction + "narrowWord"],
-      ["manual-stale", correction],
-      ["manual-bytes", "水".repeat(2730) + "abc"],
-      ["manual-lines", "WASH_LINE_13E2\n".repeat(120)],
-      ["manual-resize", wrappingCorrection],
+    for (const [run, fixture, selected, draft] of [
+      ["manual-80", retained, assistantCut, wrappingCorrection],
+      ["manual-narrow", retained, userCut],
+      ["manual-edit", retained, assistantCut],
+      ["manual-recut", retained, userCut],
+      ["manual-cancel"],
+      ["manual-stale-before"],
+      ["manual-stale-open"],
+      ["manual-resize-before"],
+      ["manual-resize-open"],
+      ["manual-bytes", retained, assistantCut, "水".repeat(2730) + "ab"],
+      ["manual-lines", retained, assistantCut, "WASH_LINE_13E2\n".repeat(119)],
+      ["manual-rows-over", retained, assistantCut, "x\n".repeat(118) + "Z".repeat(7900)],
+      ["manual-marker", retained, assistantCut, "@@WASH FAKE_CORRECTION"],
+      ["mixed-history", source, cut],
+      ...refusals,
+      ["unsupported-cut", source, openPair],
+      ["tiny"],
+      ["wrong-version-package-dir"],
+      ["fake-suffix-cli"],
+      ["env-tui-write-log"],
+      ["env-tui-debug"],
+      ["env-tui-debug-redraw"],
     ]) {
-      await terminal(run, source.getSessionId(), cut, draft);
+      await terminal(run, fixture, selected, draft);
       await noPublication();
-      assert.deepEqual(await readFile(decoyFile), originalDecoy);
       assert.deepEqual((await readdir(cwd, { recursive: true })).sort(), workspaceFiles);
+      for (const [file, original] of workspaceBytes) {
+        assert((await readFile(file)).equals(original), "Workspace fixture bytes changed");
+      }
+      assert.deepEqual((await readdir(agent, { recursive: true })).sort(), agentFiles);
+      assert.deepEqual(
+        await Promise.all(agentFiles.map((file) => readFile(join(agent, file)))),
+        agentBytes,
+      );
+      rootFiles.add(`${run}.tty`);
+      // Pi's TypeScript loader caches the installed extension and its UI module.
+      assert.deepEqual(
+        (await readdir(join(root, "jiti")))
+          .map((name) => name.replace(/\.[a-f0-9]{8}\.mjs$/, ".mjs"))
+          .sort(),
+        ["bundle-extension.mjs", "bundle-review-ui.mjs"],
+      );
+      assert.deepEqual(new Set((await readdir(root)).filter((name) => name !== "jiti")), rootFiles);
+      console.log(`Fullscreen ${run}: PASS`);
     }
   } finally {
     watcher?.close();
   }
   assert(
-    ![...tempEvents, ...(await readdir(root))].some((name) =>
-      /^(pi-editor-|external-editor-(launched|saw-prompt))/.test(name ?? ""),
-    ),
-    "Wash triggered the external editor or its temporary prompt path",
-  );
-  await terminal("unsupported-cut", source.getSessionId(), openPair);
-  await noPublication();
-  await terminal("tiny");
-  await noPublication();
-  for (const run of [
-    "wrong-version-package-dir",
-    "fake-suffix-cli",
-    "env-tui-write-log",
-    "env-tui-debug",
-    "env-tui-debug-redraw",
-  ]) {
-    await terminal(run);
-    await noPublication();
-  }
-  assert.doesNotMatch(
-    await readFile(join(root, "tui-write.log"), "utf8"),
-    /Wash legal cut|Wash workspace review|Wash plan/,
+    [...tempEvents].every((name) => rootFiles.has(name) || name === "jiti"),
+    "Unexpected disposable root activity (including temporary/editor paths)",
   );
   await assert.rejects(readFile(join(agent, "models.json")), { code: "ENOENT" });
   success = true;
-  console.log(
-    "Pi 1.6.0/macOS installed preview: exact review, user-authored edit, local manual copy, stale copy closure, resize, correction limits, OSC 7501 privacy, Ctrl+G refusal, unsupported cut, pre-source profile refusal, no provider, and no session/audit/clone/correction/workspace writes PASS",
-  );
+  console.log("Pi 1.6.0/macOS amendment installed smoke: PASS");
 } finally {
   if (success) await rm(root, { recursive: true, force: true });
   else console.error(`Disposable smoke artifacts: ${root}`);
