@@ -9,12 +9,10 @@ import { detectSignals } from "../../src/analyzer/signals.js";
 import { computeSuggestion } from "../../src/analyzer/suggestion.js";
 import { scoreSuggestedCut } from "../../src/evaluation/suggestions.js";
 import { scoreBoundary, selectReviewedBoundary } from "../../src/boundary-detector/index.js";
-import { applyTailReview, generateTail } from "../../src/replacement-tail/index.js";
+import { redactSecrets } from "../../src/core/index.js";
 import { silentLogger } from "../fixtures/load.js";
-import { cleanClause } from "../replacement-tail/helpers.js";
 
-const direction = "use the existing parser";
-const confirmation = `I confirm this is the successful direction: ${direction}`;
+const confirmation = "Confirmed: use the existing parser";
 
 function nativeRecord(index: number, role: AnalysisRecord["role"], text: string): AnalysisRecord {
   return {
@@ -138,46 +136,20 @@ describe("shared policy on a native analysis view", () => {
     const proposal = analyzeHeuristically(transcript.records, {});
     expect(proposal.userInstructions.map(({ recordIndex }) => recordIndex)).toEqual([0]);
     expect(proposal.toolObservations[0]?.recordIndex).toBe(2);
-    const resolved = {
-      ...proposal,
-      resolutionEvidence: { resolved: true, evidence: [direction], recordIndices: [2] },
-    };
-    expect(generateTail(resolved, cleanClause(), "auto", { transcript, tokenCap: 800 }).mode).toBe(
-      "open",
-    );
-    const user = { ...nativeRecord(2, "user", confirmation), confirmationText: confirmation };
-    const withUser = { ...transcript, records: [...transcript.records.slice(0, 2), user] };
-    expect(
-      generateTail(resolved, cleanClause(), "auto", { transcript: withUser, tokenCap: 800 }).mode,
-    ).toBe("closed");
+    expect(proposal.resolutionEvidence.resolved).toBe(false);
+    const user = nativeRecord(2, "user", confirmation);
+    const confirmed = analyzeHeuristically([...transcript.records.slice(0, 2), user], {});
+    expect(confirmed.resolutionEvidence.recordIndices).toEqual([2]);
   });
 
-  it("carries native evidence bindings through review and enforces the cap", () => {
-    const proposal = analyzeHeuristically(view.records, {});
-    const tail = generateTail(proposal, cleanClause(), "open", { transcript: view, tokenCap: 800 });
-    const retained = tail.claims.find(({ text }) => text === view.records[0]?.text)!;
-    const failed = tail.claims.find(({ kind }) => kind === "failed-path")!;
-    expect(retained.evidence).toEqual([
-      { recordIndex: 0, sourceRecordSha256: view.records[0]?.evidenceSha256 },
-    ]);
-    const reviewed = applyTailReview(
-      tail,
-      [
-        { claimId: retained.id, text: "Use the fixture parser." },
-        { claimId: failed.id, text: null },
-      ],
-      800,
-    );
-    expect(reviewed.claims).toContainEqual({
-      ...retained,
-      text: "Use the fixture parser.",
-      origin: "reviewer",
-      evidence: [],
-    });
-    expect(reviewed.syntheticUserMessage).not.toContain(failed.text);
-    expect(reviewed.syntheticUserMessage).toContain("Use the fixture parser.");
-    expect(() =>
-      generateTail(proposal, cleanClause(), "open", { transcript: view, tokenCap: 1 }),
-    ).toThrow(/minimum message exceeds token cap/);
+  it.each([
+    "sk-ABCDEF0123456789abcdefXYZ",
+    "ghp_0123456789abcdefghijABCDEFGHIJ0123",
+    "Bearer abcDEF123.tokenXYZ_value",
+    "a".repeat(60),
+    "AKIAIOSFODNN7EXAMPLE",
+    "password=hunter2secret",
+  ])("masks secret-shaped text without changing surrounding prose (%#)", (token) => {
+    expect(redactSecrets(`before ${token} after`)).toBe("before [redacted] after");
   });
 });

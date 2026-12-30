@@ -1,11 +1,10 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": {
-    "rootDir": "../../src",
-    "outDir": "../../build/pi/runtime",
-    "declaration": false,
-    "sourceMap": false,
+    "noEmit": true,
+    "baseUrl": "../../node_modules",
+    "paths": { "@earendil-works/*": ["@earendil-works/*/dist/index.d.ts"] },
     "noUncheckedIndexedAccess": true
   },
-  "include": ["../../src/pi/command.ts"]
+  "include": ["extension.ts", "review-ui.ts"]
 }

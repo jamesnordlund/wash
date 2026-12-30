@@ -1,7 +1,10 @@
 {
   "extends": "./tsconfig.build.json",
   "compilerOptions": {
-    "noEmit": true,
-    "noUncheckedIndexedAccess": true
-  }
+    "outDir": "build/evaluation/runtime",
+    "declaration": false,
+    "sourceMap": false
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/cli/**", "src/review.ts"]
 }

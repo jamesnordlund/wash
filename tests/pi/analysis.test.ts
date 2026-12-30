@@ -1,11 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { analyzePi, piAnalysisView, prefixAt } from "../../src/pi/analysis.js";
 import { detectSignals } from "../../src/analyzer/signals.js";
-import { layoutRows, previewPages } from "../../src/pi/command.js";
 import { legalCuts, textOf } from "../../src/pi/native-context.js";
-import type { PiEntry, PiSession, Snapshot } from "../../src/pi/session.js";
-import { generateTail } from "../../src/replacement-tail/index.js";
-import { cleanClause } from "../replacement-tail/helpers.js";
+import type { PiEntry } from "../../src/pi/session.js";
+import type { PiSession, Snapshot } from "../../src/pi/analysis.js";
 
 function sourceFixture(
   targetId = "u1",
@@ -61,17 +59,7 @@ function sourceFixture(
   ];
   let leaf = "later";
   const source: PiSession = {
-    getSessionDir: () => "/fixture",
-    getSessionId: () => "fixture",
-    getSessionFile: () => "/fixture/source.jsonl",
     getLeafId: () => leaf,
-    getEntries: () => entries,
-    createBranchedSession() {
-      throw new Error("not used in analysis");
-    },
-    appendMessage() {
-      throw new Error("not used in analysis");
-    },
     branch(id: string) {
       leaf = id;
     },
@@ -116,15 +104,13 @@ function sourceFixture(
   };
   return {
     source,
-    sourceId: "fixture",
-    revision: "fixture",
     leaf,
   } satisfies Snapshot;
 }
 
 const signal = new AbortController().signal;
 
-describe("Pi analysis and review policy", () => {
+describe("Offline Pi analysis", () => {
   it("binds active native cut IDs and projects again at the chosen cut", () => {
     const snapshot = sourceFixture();
     const view = piAnalysisView(snapshot);
@@ -157,8 +143,6 @@ describe("Pi analysis and review policy", () => {
     expect(proposal.testResults).not.toContainEqual(
       expect.objectContaining({ recordIndex: index }),
     );
-    const tail = generateTail(proposal, cleanClause(), "open", { transcript: view, tokenCap: 800 });
-    expect(tail.claims.some((claim) => claim.text === text)).toBe(false);
   });
 
   it.each([true, false])(
@@ -171,13 +155,6 @@ describe("Pi analysis and review policy", () => {
       expect(proposal.testResults).toEqual([
         { command: "test", recordIndex: 3, result: isError ? "fail" : "pass" },
       ]);
-      const tail = generateTail(proposal, cleanClause(), "open", {
-        transcript: view,
-        tokenCap: 800,
-      });
-      expect(
-        tail.claims.some(({ text, kind }) => text === content && kind === "verified-fact"),
-      ).toBe(!isError);
       const result = view.records[3]!;
       const repeated = [...view.records, { ...result, index: view.records.length }];
       expect(detectSignals(repeated).some(({ kind }) => kind === "repeated-failed-loop")).toBe(
@@ -348,27 +325,5 @@ describe("Pi analysis and review policy", () => {
     const call = { ...branch[2]!, id: "repeated-call", parentId: "t1" };
     const result = { ...branch[3]!, id: "repeated-result", parentId: call.id };
     expect(legalCuts([...branch, call, result]).map(({ id }) => id)).toEqual(["u1", "a1", "t1"]);
-  });
-
-  it("wraps across pages without splitting graphemes or losing source ranges", () => {
-    const segmenter = new Intl.Segmenter();
-    const width = (text: string) =>
-      [...segmenter.segment(text)].reduce(
-        (cells, { segment }) => cells + (segment === "水" ? 2 : 1),
-        0,
-      );
-    const viewport = { columns: 80, rows: 24 };
-    const text = `"${"a".repeat(271)}"\n"${"é水".repeat(400)}  "\n""`;
-    const rows = layoutRows(text, 80, width, " ↩");
-    const pages = previewPages(text, viewport, width);
-    expect(pages.length).toBeGreaterThan(1);
-    expect(pages[0]?.at(-1)).toMatch(/ ↩$/);
-    expect(pages.flat()).toEqual(rows.map((row) => row.text));
-    expect(rows.every((row) => width(row.text) <= 80)).toBe(true);
-    const restored = rows.map((row) => text.slice(row.start, row.end) + (row.softWrap ? "" : "\n"));
-    expect(restored.join("").slice(0, -1)).toBe(text);
-    expect(rows.some((row) => row.text.startsWith("\u0301"))).toBe(false);
-    expect(() => previewPages("hidden\u001b[2J", viewport, width)).toThrow(/safely display/);
-    expect(() => previewPages(text, { ...viewport, rows: 20 }, width)).toThrow(/Expand/);
   });
 });

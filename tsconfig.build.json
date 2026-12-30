@@ -2,8 +2,7 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "rootDir": "src",
-    "noEmit": false
+    "noUncheckedIndexedAccess": true
   },
-  "include": ["src/**/*.ts"],
-  "exclude": ["src/pi/**", "src/wash-audit/**"]
+  "include": ["src/cli/bin.ts", "src/pi/native-context.ts"]
 }

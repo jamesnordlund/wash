@@ -2,9 +2,9 @@ import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
-import { HeuristicBackend } from "../dist/analyzer/index.js";
-import { evaluatePredictions } from "../dist/evaluation/index.js";
-import { parseJsonl } from "../dist/jsonl-parser/index.js";
+import { HeuristicBackend } from "../build/evaluation/runtime/analyzer/index.js";
+import { evaluatePredictions } from "../build/evaluation/runtime/evaluation/index.js";
+import { parseJsonl } from "../build/evaluation/runtime/jsonl-parser/index.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const evaluationDir = join(root, "evaluation");

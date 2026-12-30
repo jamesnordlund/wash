@@ -1,12 +1,13 @@
 {
   "name": "wash-session",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "Pre-alpha session preview for Claude Code and Pi; optional manual handoff for Codex.",
+  "description": "Fork and correct a conversation in Pi, Claude Code or Codex.",
   "keywords": [
     "claude-code",
     "session",
-    "skill"
+    "codex",
+    "pi"
   ],
   "repository": {
     "type": "git",
@@ -21,20 +22,15 @@
     "clean": "node scripts/clean.mjs dist build",
     "clean:dist": "node scripts/clean.mjs dist",
     "build": "npm run clean:dist && tsc -p tsconfig.build.json",
-    "bundle": "npm run build && node scripts/build-skill.mjs",
-    "bundle:pi": "node scripts/build-pi.mjs",
-    "eval:fixtures": "npm run build && node scripts/evaluate-fixtures.mjs",
-    "install:skill": "node scripts/install-skill.mjs --build",
-    "smoke:skill": "npm run bundle && node scripts/skill-smoke.mjs",
+    "eval:fixtures": "tsc -p tsconfig.strict.json && node scripts/evaluate-fixtures.mjs",
     "smoke:build-isolation": "node scripts/smoke-build-isolation.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "typecheck:strict": "tsc -p tsconfig.strict.json",
+    "typecheck:strict": "tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.strict.json --noEmit",
     "test": "vitest run",
-    "verify": "npm run format:check && npm run lint && npm run typecheck && npm run typecheck:strict && npm test && npm run eval:fixtures && npm run smoke:skill",
-    "canary:real": "npm run build && node scripts/real-resume-canary.mjs"
+    "verify": "npm run build && npm run format:check && npm run lint && npm run typecheck && npm run typecheck:strict && npm test && npm run eval:fixtures && npm run smoke:build-isolation"
   },
   "engines": {
     "node": ">=22"
@@ -45,12 +41,14 @@
     "@eslint/js": "10.0.1",
     "@types/node": "22.20.0",
     "ajv": "8.20.0",
-    "ajv-formats": "3.0.1",
     "eslint": "10.8.1",
     "globals": "17.9.0",
     "prettier": "3.9.6",
     "typescript": "5.9.3",
     "typescript-eslint": "8.66.0",
     "vitest": "4.1.10"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.358"
   }
 }

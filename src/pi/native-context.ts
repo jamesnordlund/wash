@@ -1,4 +1,4 @@
-import type { ExpectedPrefix, PiEntry, PiMessage, Snapshot } from "./session.js";
+import type { PiEntry, PiMessage } from "./session.js";
 
 const knownEntries = new Set([
   "message",
@@ -34,7 +34,7 @@ export function textOf(content: unknown): string {
     .join("\n");
 }
 
-function observeToolMessage(
+export function observeToolMessage(
   message: PiMessage,
   pending: Map<string, string>,
   seenCalls: Set<string>,
@@ -106,35 +106,4 @@ export function legalCuts(branch: readonly PiEntry[]): { index: number; id: stri
       entry.type === "message" || entry.type === "compaction" || entry.type === "context_edit";
     return substantive && !unsupported && pending.size === 0 ? [{ index, id: entry.id }] : [];
   });
-}
-
-export function prefixAt(
-  snapshot: Snapshot,
-  view: { legalCuts: readonly { id: string }[] },
-  cut: string,
-): ExpectedPrefix {
-  if (!view.legalCuts.some(({ id }) => id === cut))
-    throw new Error("Pi cut is not a legal active-branch entry");
-  const { source, leaf } = snapshot;
-  source.branch(cut);
-  try {
-    const entries = source.getBranch();
-    const context = source.buildSessionContext();
-    const pending = new Map<string, string>();
-    const seenCalls = new Set<string>();
-    if (
-      !context.messages.length ||
-      context.messages.some((m) => !observeToolMessage(m, pending, seenCalls)) ||
-      pending.size
-    ) {
-      throw new Error(
-        "Pi's retained context has an incomplete tool pair after compaction or edits",
-      );
-    }
-    const cwd = source.getHeader()?.cwd;
-    if (!cwd) throw new Error("Pi source has no workspace identity");
-    return { entries, context, cwd };
-  } finally {
-    source.branch(leaf);
-  }
 }

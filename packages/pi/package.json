@@ -1,9 +1,9 @@
 {
   "name": "wash-pi",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "Wash for Pi: offline cut and correction preview for the active saved session",
+  "description": "Fork the active Pi session and send a reviewed correction.",
   "keywords": [
     "pi-package"
   ],
@@ -11,7 +11,8 @@
     "node": ">=22"
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "1.6.0"
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-tui": "1.10.0"
   },
   "pi": {
     "extensions": [

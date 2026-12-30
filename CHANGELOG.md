@@ -1,36 +1,26 @@
 # Changelog
 
-All notable changes to `wash-session` (`/wash`) are documented here.
+All notable changes to `wash-session` are documented here.
 
 This project is experimental pre-alpha software. The format is loosely based on
 [Keep a Changelog](https://keepachangelog.com/).
 
-## [0.2.0] — Unreleased
+## [Unreleased]
 
-Root, Claude, and Pi use the coordinated `0.2.0` identity. The Codex manual-handoff plugin remains independently versioned at `0.1.0`.
-
-### Added
-
-- Pi `/wash` for the exact Pi 1.6.0/macOS restricted local profile: active-branch cut browsing, a full user-authored multiline correction editor, complete review, and an explicit **Show correction for manual copy** view. Unsupported or undetectable launches refuse before Wash saved-session source access.
-- The Pi artifact now carries `bundle.json` and complete `SHA256SUMS` identity inputs. Native publication remains disabled because Pi may render saved fields before Wash can establish a safe review surface.
-- Optional Codex plugin `0.1.0` with `$wash-handoff:wash-handoff` for a user-reviewed draft and manual paste into a fresh chat. The exact Codex 0.172.0 loopback smoke is mechanics-only; the retained grounding rubrics are prospective and not executed.
-- Documentation for separately invoking the existing clean-candidate commands, capturing final Claude/Pi manifests and checksums plus a complete Codex file inventory/digests, preserving evidence-category boundaries, and manually aggregating requester-only Gate 5 evidence.
+**Breaking candidate: 0.3.0** (root and Pi). This replaces the unreleased 0.2.0 previews. [Build from a trusted checkout](README.md#build-first) before using any host.
 
 ### Changed
 
-- Claude Code 2.1.332 `/wash` now requires the macOS `sdk-cli` saved-record profile for each accepted user/assistant record and its linked Darwin environment. It remains read-only saved-text preview with no approval, publication, native-context readback, generated correction, or resume command.
-- Root/lockfile/Pi metadata now agree on `0.2.0`; Pi peer compatibility is exact `1.6.0`. Codex remains independently `0.1.0` and must be candidate-bound through its source inventory and digests.
-- Compatibility documentation now defines non-interchangeable evidence categories and keeps missing, stale, unavailable, failed, wrong-SHA, or changed-byte evidence blocked.
-- Both previews leave Git status unknown. Pi keeps the advisory separate, renders Wash review text outside program-status metadata, and keeps the draft in memory without an external-editor shortcut.
-- Claude skill installation and interrupted-install recovery require local macOS APFS. Claude bundle, install, and verification commands preserve the Pi build; `npm run clean` removes all generated outputs.
-- Forced Claude skill upgrades retain installer backups under `.claude/.wash-install/`, outside skill discovery. Historical copies, including `wash.backup-*` under `skills/`, require manual review.
+- Pick a completed answer, review the retained and omitted history excerpts and your full correction, then confirm once. Wash rechecks the source before asking the host to fork. It doesn't roll back files or Git. The agent can act under native permissions.
+- Pi 1.10.0: use `/wash` in ordinary interactive Pi. It switches to the fork before sending, rather than showing text for manual copy.
+- Claude Code 2.1.358: use the terminal command to fork with Agent SDK 0.3.358 and hand off to interactive Claude. The correction appears in process arguments. Interactive delivery, subscription use and billing remain unverified.
+- Codex 0.179.0: use the terminal command to fork and start a turn via App Server **before resume**. Wash routes approvals to the user and refuses requests during that turn. Ordinary CLI resume and routing there remain unverified.
+- Recover on the existing fork. [Inspect history first](docs/limitations.md#after-a-stop-or-interruption); a failed reply can leave a saved correction.
 
 ### Removed
 
-- Unsupported named-model and three-check grounding-pass language. The Codex loopback provider returns canned text and establishes no grounding or model-quality result.
-- The halted internal, unshipped aggregate release-candidate verifier implementation—including its automated readiness record, hosted client, and computed readiness verdict—was removed. Existing release commands now run individually and produce results; the test engineer records sanitized evidence facts, and humans review them.
-- Automatic suggestions and the legacy Claude stdin publication route from the distributed workflow. The held-out suggestion gate remains `blocked-no-held-out-evidence`.
-- New project-local Wash artifacts, redundant persistent source backups, and `.gitignore` edits. Historical artifacts, fixtures, and previously installed skill copies are not migrated or trusted as current evidence.
+- Claude preview skill and installer, restricted Pi bundle, Codex manual-handoff plugin, private recovery readers and writers, manifests and Wash audits. Disable old installations separately. No migration or cleanup runs; disabling Wash leaves native forks intact.
+- Automatic suggestions from the user workflow. The offline fixture regressions remain separate; the held-out gate is still `blocked-no-held-out-evidence`.
 
 ## [0.1.2] — 2026-08-09
 

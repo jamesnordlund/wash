@@ -7,9 +7,62 @@ import {
   type AnalyzerProposal,
 } from "../analyzer/index.js";
 import { redactSecrets } from "../core/index.js";
-import type { PiMessage, Snapshot } from "./session.js";
-import { isKnownPiEntry, legalCuts, textOf } from "./native-context.js";
-export { prefixAt } from "./native-context.js";
+import type { PiEntry, PiMessage } from "./session.js";
+import { isKnownPiEntry, legalCuts, observeToolMessage, textOf } from "./native-context.js";
+
+// Synthetic fixtures project a chosen leaf locally. Never branch a live Pi manager.
+interface PiContext {
+  messages: readonly PiMessage[];
+  thinkingLevel: string;
+  model: unknown;
+}
+
+export interface PiSession {
+  getHeader(): { cwd: string } | null;
+  getLeafId(): string | null;
+  getBranch(leaf?: string): readonly PiEntry[];
+  branch(leaf: string): void;
+  buildSessionContext(): PiContext;
+  buildSessionProjection(): PiContext & {
+    entries: readonly { sourceEntry: PiEntry; messages: readonly PiMessage[] }[];
+  };
+}
+
+export interface Snapshot {
+  leaf: string;
+  source: PiSession;
+}
+
+export function prefixAt(
+  snapshot: Snapshot,
+  view: { legalCuts: readonly { id: string }[] },
+  cut: string,
+) {
+  if (!view.legalCuts.some(({ id }) => id === cut))
+    throw new Error("Pi cut is not a legal active-branch entry");
+  const { source, leaf } = snapshot;
+  source.branch(cut);
+  try {
+    const entries = source.getBranch();
+    const context = source.buildSessionContext();
+    const pending = new Map<string, string>();
+    const seenCalls = new Set<string>();
+    if (
+      !context.messages.length ||
+      context.messages.some((m) => !observeToolMessage(m, pending, seenCalls)) ||
+      pending.size
+    ) {
+      throw new Error(
+        "Pi's retained context has an incomplete tool pair after compaction or edits",
+      );
+    }
+    const cwd = source.getHeader()?.cwd;
+    if (!cwd) throw new Error("Pi source has no workspace identity");
+    return { entries, context, cwd };
+  } finally {
+    source.branch(leaf);
+  }
+}
 
 function singleText(content: unknown): string | undefined {
   if (typeof content === "string") return content;
