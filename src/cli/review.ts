@@ -6,7 +6,11 @@ const pasteEnd = "\x1b[201~";
 const warnings = {
   claude: "Claude exposes your correction in process arguments. Other processes may read it.",
   codex:
-    "Thread attachments may survive this cut.\nIf you confirm, Codex runs immediately, before resume. It can run commands and change files under native permissions. This fork routes approvals to you. Wash refuses approval requests during this turn, which may interrupt the entire reply.",
+    "Other processes may read your correction in process arguments.\n" +
+    "Thread attachments may survive this cut.\n" +
+    "Wash removes the copied goal only on the fork.\n" +
+    "Codex can submit immediately under native permissions,\n" +
+    "including automatic approvals. It can run commands and change files.",
 };
 
 // Reserve two cells per non-ASCII code point rather than depend on terminal-specific widths.
@@ -160,6 +164,8 @@ export async function reviewTerminal(
             if (!draft.trim()) return draw("Enter a nonblank correction.");
             if (host === "claude" && (/^\s*[!/]/u.test(draft) || draft.includes("@")))
               return draw("Claude expands leading / or ! and any @. Edit to continue.");
+            if (host === "codex" && draft.startsWith("!"))
+              return draw("Codex treats an initial ! as a shell escape. Edit to continue.");
             page = 0;
             mode = "review";
           } else if (key === "\x15") draft = "";

@@ -15,7 +15,9 @@ Include a synthetic reproduction, affected Wash/Node/host versions and profile, 
 
 Session IDs, paths, source, prompts, corrections, tool output, terminal logs and old artifacts can all be sensitive. Use trusted software and sessions in a private terminal, not an agent tool. Follow the [setup requirements](README.md#build-first). Wash checks native state locations, but can't secure redirected storage, a changing PATH or profile, same-user access or a compromised host. Pi can render saved content before Wash runs.
 
-Review stays local. There's no Wash telemetry, automatic suggestion or independent transcript service. After confirmation, native hosts persist forks and can send context to providers, run hooks or tools and change files. Existing authentication, environment and permissions matter. Claude receives the correction in process arguments readable by other processes. Codex runs before resume; refusing approval requests doesn't block actions already permitted. See [recovery limits](docs/limitations.md).
+Review stays local. There's no Wash telemetry, automatic suggestion or independent transcript service. After confirmation, native hosts persist forks and can send context to providers, run hooks or tools and change files. Existing authentication, environment and permissions matter. Other processes may read the correction in Claude's or Codex's argument list.
+
+Codex can submit immediately on interactive resume under existing permissions, including automatic approvals. Thread attachments may survive. Wash clears the copied goal only on the verified fork, never on the source. If fork creation was possible but goal absence is unverified, a copied goal may redirect work. [Check native history and goal state before resuming](docs/limitations.md#after-a-stop-or-interruption).
 
 ## Old installations
 

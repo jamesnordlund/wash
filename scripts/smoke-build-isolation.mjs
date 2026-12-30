@@ -10,6 +10,7 @@ const modules = [
   "cli/bin",
   "cli/claude",
   "cli/codex",
+  "cli/interactive",
   "cli/review",
   "pi/native-context",
   "pi/session",

@@ -67,7 +67,7 @@ async function main([host, id, ...extra]: string[]): Promise<void> {
 
 await main(process.argv.slice(2)).catch(() => {
   process.stderr.write(
-    "Wash stopped. Check the workspace and host installation. Inspect native history before retrying.\n",
+    "Wash stopped. Check the workspace and host installation. Inspect native history first; do not resend.\n",
   );
   process.exitCode = 1;
 });

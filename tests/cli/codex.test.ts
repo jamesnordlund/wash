@@ -23,15 +23,11 @@ const relative = [
   "relative",
   ...(process.platform === "win32" ? ["\\local", "C:bin"] : []),
 ];
-const correction = " --literal\n\nlast ";
+const cli = join(bin, process.platform === "win32" ? "codex.exe" : "codex");
+const correction = "--literal '$(no)'\n\nλ! ";
 const thread = { id: source, cwd: dir, ephemeral: false, status: { type: "notLoaded" } };
-const response = {
-  thread: { ...thread, id: fork, forkedFromId: source, status: { type: "idle" } },
-  cwd: dir,
-  approvalsReviewer: "user",
-  approvalPolicy: "on-request",
-  sandbox: { type: "readOnly" },
-};
+const target = { ...thread, id: fork, forkedFromId: source, status: { type: "idle" } };
+const response = { thread: target, cwd: dir };
 const user = (text: string) => ({
   type: "userMessage",
   id: "u" + text,
@@ -54,7 +50,6 @@ const compact = {
   ...turn("compact"),
   items: [{ type: "contextCompaction", id: "summary" }],
 };
-const granular = { sandbox_approval: true, rules: false, mcp_elicitations: false };
 type Frame = {
   method?: string;
   id?: number;
@@ -67,66 +62,80 @@ let output: string;
 const calls = (method: string) => frames.filter((frame) => frame.method === method);
 let stop: AbortController;
 let child: ReturnType<typeof server>;
-let onStart: () => void;
-let streamInput: boolean;
-let onFork: () => unknown;
 let page: (cursor: unknown) => unknown;
+let replies: Record<string, (params: Frame["params"]) => unknown>;
+let drain: () => void;
+let closed: boolean;
 const event = (method: string, params: object, id?: number) =>
-  child.stdout.write(
-    JSON.stringify({ method, params: { threadId: fork, turnId: "D", ...params }, id }) + "\n",
-  );
-const finish = (status: string) => event("turn/completed", { turn: { id: "D", status } });
+  child.stdout.write(JSON.stringify({ method, params, id }) + "\n");
+
+function close(code: number | null = 0, signal: string | null = null) {
+  child.stdout.end();
+  closed = true;
+  child.emit("close", code, signal);
+}
+
 function server() {
   const proc = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(),
     stdout: new PassThrough(),
-    kill: vi.fn(),
+    kill: vi.fn(() => close(null, "SIGKILL")),
   });
-  proc.stdin.on("finish", () => {
-    proc.stdout.end();
-    proc.emit("close", 0);
-  });
+  proc.stdin.on("finish", () => drain());
   proc.stdin.on("data", (bytes) => {
     const frame: Frame = JSON.parse(String(bytes));
     frames.push(frame);
     const { id, method, params } = frame;
     if (!method || id === undefined) return;
-    const reply = (result: unknown) => proc.stdout.write(JSON.stringify({ id, result }) + "\n");
-    if (method === "initialize") reply({});
-    if (method === "thread/read") reply({ thread });
-    if (method === "thread/turns/list") reply(page(params?.cursor));
-    if (method === "thread/fork") reply(onFork());
-    if (method === "turn/start") {
-      if (streamInput) event("item/completed", { item: user(correction) });
-      reply({ turn: { id: "D" } });
-      onStart();
-    }
+    const result = replies[method]?.(params);
+    if (result !== undefined) proc.stdout.write(JSON.stringify({ id, result }) + "\n");
   });
   return proc;
 }
+
 async function run() {
   await washCodex(source, dir, stop.signal);
   expect(child.stdin.writableEnded).toBe(true);
   expect(calls("thread/resume")).toHaveLength(0);
-  expect(calls("turn/interrupt")).toHaveLength(0);
+  expect(calls("turn/start")).toHaveLength(0);
+  expect(calls("thread/fork").length).toBeLessThanOrEqual(1);
+  for (const method of ["thread/goal/clear", "thread/goal/get"]) {
+    expect(calls(method).length).toBeLessThanOrEqual(1);
+    for (const { params } of calls(method)) expect(params?.threadId).toBe(fork);
+  }
   expect(output).not.toContain(correction);
+  expect(output).not.toContain("private");
 }
 
 beforeEach(() => {
   output = "";
   frames = [];
   stop = new AbortController();
+  closed = false;
+  drain = close;
   child = server();
   vi.stubEnv("PATH", [...relative, bin].join(delimiter));
   executable.mockReturnValue({ isFile: () => true });
-  spawn.mockReturnValue(child);
+  spawn.mockReturnValueOnce(child).mockImplementation(() => {
+    const proc = new EventEmitter();
+    queueMicrotask(() => {
+      proc.emit("spawn");
+      proc.emit("close", 0, null);
+    });
+    return proc;
+  });
   page = (cursor) =>
     cursor
       ? { data: [turn("B"), turn("C")], nextCursor: null }
       : { data: [turn("A")], nextCursor: "more" };
-  onFork = () => response;
-  streamInput = true;
-  onStart = () => finish("completed");
+  replies = {
+    initialize: () => ({ userAgent: "wash/0.179.0 (synthetic)" }),
+    "thread/read": () => ({ thread }),
+    "thread/turns/list": (params) => page(params?.cursor),
+    "thread/fork": () => response,
+    "thread/goal/clear": () => ({ cleared: true }),
+    "thread/goal/get": () => ({ goal: null }),
+  };
   vi.mocked(reviewTerminal).mockResolvedValue({ cutId: "B", correction });
   vi.spyOn(process.stderr, "write").mockImplementation((data) => {
     output += data;
@@ -140,15 +149,6 @@ afterEach(() => {
   process.exitCode = undefined;
 });
 
-it("starts only the absolute Codex executable with literal app-server arguments", async () => {
-  await run();
-  expect(spawn).toHaveBeenCalledExactlyOnceWith(
-    join(bin, process.platform === "win32" ? "codex.exe" : "codex"),
-    ["app-server"],
-    { cwd: dir, stdio: ["pipe", "pipe", "ignore"] },
-  );
-});
-
 it("refuses implicit or relative Codex lookup before launch", async () => {
   vi.stubEnv("PATH", relative.join(delimiter));
   await washCodex(source, dir, stop.signal);
@@ -157,17 +157,68 @@ it("refuses implicit or relative Codex lookup before launch", async () => {
 });
 
 it.each([
-  ["untrusted", { type: "readOnly", networkAccess: false }],
-  ["never", { type: "workspaceWrite", writableRoots: [dir], excludeSlashTmp: true }],
-  ["on-request", { type: "workspaceWrite", excludeTmpdirEnvVar: true }],
-  [{ granular }, { type: "readOnly" }],
-  [
-    { granular: { ...granular, skill_approval: true, request_permissions: false } },
-    { type: "readOnly" },
-  ],
-])("pages twice, forks persistently and preserves %j with %j", async (approvalPolicy, sandbox) => {
-  onFork = () => ({ ...response, approvalPolicy, sandbox });
+  undefined,
+  null,
+  179,
+  "",
+  "codex/0.179.0",
+  "wash/0.3.0",
+  "wash/0.178.0",
+  "wash/0.180.0",
+  "wash/0.179.00",
+  "wash/0.179.0-rc",
+  " wash/0.179.0",
+])("requires the new exact server safety pin before browsing: %j", async (userAgent) => {
+  replies.initialize = () => ({ userAgent });
   await run();
+  expect(frames.map((f) => f.method)).toEqual(["initialize"]);
+  expect(reviewTerminal).not.toHaveBeenCalled();
+  expect(output).toMatch(
+    /new safety limitation.*exactly Codex 0\.179\.0.*experimental goal deferral/i,
+  );
+  expect(output).not.toMatch(/child unknown|codex resume/);
+});
+
+it.each([true, false])("defers and clears before launch (goal: %s)", async (active) => {
+  const sourceGoal = active ? { objective: "private" } : null;
+  let copiedGoal: unknown;
+  let automaticWork = false;
+  const launches: unknown[] = [];
+  replies.initialize = () => ({ userAgent: "wash/0.179.0" });
+  replies["thread/fork"] = (params) => {
+    copiedGoal = sourceGoal;
+    automaticWork = !!copiedGoal && !params?.deferGoalContinuation;
+    event("thread/started", { thread: target });
+    if (sourceGoal)
+      event("thread/goal/updated", { threadId: fork, goal: { ...sourceGoal, threadId: fork } });
+    return response;
+  };
+  drain = () => setImmediate(close);
+  replies["thread/goal/clear"] = (params) => {
+    if (params?.threadId === fork) copiedGoal = null;
+    return { cleared: active };
+  };
+  replies["thread/goal/get"] = () => ({ goal: copiedGoal });
+  spawn.mockImplementationOnce(() => {
+    launches.push({ automaticWork, copiedGoal, closed });
+    const proc = new EventEmitter();
+    queueMicrotask(() => {
+      proc.emit("spawn");
+      proc.emit("close", 0);
+    });
+    return proc;
+  });
+  await run();
+  expect(launches).toEqual([{ automaticWork: false, copiedGoal: null, closed: true }]);
+  expect(spawn).toHaveBeenCalledTimes(2);
+  expect(spawn).toHaveBeenNthCalledWith(1, cli, ["app-server"], {
+    cwd: dir,
+    stdio: ["pipe", "pipe", "ignore"],
+  });
+  expect(calls("initialize")[0]?.params).toEqual({
+    clientInfo: { name: "wash", version: "0.3.0" },
+    capabilities: { experimentalApi: true },
+  });
   expect(frames.map((f) => f.method)).toEqual([
     "initialize",
     "initialized",
@@ -178,7 +229,8 @@ it.each([
     "thread/turns/list",
     "thread/turns/list",
     "thread/fork",
-    "turn/start",
+    "thread/goal/clear",
+    "thread/goal/get",
   ]);
   expect(calls("thread/turns/list")[1]?.params).toEqual({
     threadId: source,
@@ -196,15 +248,27 @@ it.each([
     lastTurnId: "B",
     ephemeral: false,
     excludeTurns: true,
-    approvalsReviewer: "user",
+    deferGoalContinuation: true,
   });
-  expect(calls("turn/start")[0]?.params).toEqual({
-    threadId: fork,
-    input: [{ type: "text", text: correction }],
-  });
-  expect(output).toContain("codex resume " + fork);
-  expect(output).toMatch(/Exact correction observed in userMessage.*reply: completed/s);
+  expect(calls("thread/goal/clear")[0]?.params).toEqual({ threadId: fork, origin: "automatic" });
+  expect(calls("thread/goal/get")[0]?.params).toEqual({ threadId: fork });
+  expect(output).toContain(fork);
+  expect(output).toContain("uncertain");
+  expect(output).not.toContain("codex resume");
 });
+
+it.each([correction, "/compact", " !cmd", "\n!cmd", "hi!", "@x"])(
+  "hands over %j literally once after clean shutdown",
+  async (correction) => {
+    vi.mocked(reviewTerminal).mockResolvedValue({ cutId: "B", correction });
+    await run();
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(spawn).toHaveBeenLastCalledWith(cli, ["resume", fork, "--", correction], {
+      cwd: dir,
+      stdio: "inherit",
+    });
+  },
+);
 
 const failed = { ...turn("C"), status: "failed", error: { message: "private" } };
 it.each([
@@ -224,17 +288,22 @@ it.each([
   expect(cuts.map(({ id }) => id)).toEqual(["A", "B"]);
   expect(cuts[1]?.omitted).toBe(omitted);
   expect(calls("thread/fork")[0]?.params?.lastTurnId).toBe("B");
-  expect(calls("turn/start")).toHaveLength(1);
+  expect(spawn).toHaveBeenCalledTimes(2);
   expect(output).not.toContain("private");
 });
 
-it("never selects a later answer across a failed turn", async () => {
-  page = () => ({ data: [turn("B"), failed, turn("later")], nextCursor: null });
-  vi.mocked(reviewTerminal).mockResolvedValue({ cutId: "later", correction });
+it("allows a completed turn after terminal stops and repeated item IDs across pages", async () => {
+  const b = { ...turn("B"), items: turn("A").items };
+  page = (cursor) =>
+    cursor
+      ? { data: [{ ...turn("I"), status: "interrupted" }, b], nextCursor: null }
+      : { data: [turn("A"), failed], nextCursor: "more" };
   await run();
-  expect(reviewTerminal).toHaveBeenCalledOnce();
-  expect(vi.mocked(reviewTerminal).mock.calls[0]![1].cuts.map(({ id }) => id)).toEqual(["B"]);
-  expect(calls("thread/fork")).toHaveLength(0);
+  const { cuts } = vi.mocked(reviewTerminal).mock.calls[0]![1];
+  expect(cuts.map(({ id }) => id)).toEqual(["A", "B"]);
+  expect(cuts[0]?.omitted).toBe('user "ask C"');
+  expect(cuts[1]?.omitted).toBeNull();
+  expect(calls("thread/fork")[0]?.params?.lastTurnId).toBe("B");
 });
 
 it("revalidates omitted errors without displaying them", async () => {
@@ -249,21 +318,7 @@ it("revalidates omitted errors without displaying them", async () => {
   expect(output).not.toContain("private");
 });
 
-it.each([
-  { id: "B" },
-  { itemsView: "summary" },
-  { items: [user("ask B")] },
-  { items: [{ type: "fileChange", id: "open", status: "inProgress" }] },
-  { status: "completed" },
-  { status: "inProgress" },
-])("still rejects unsafe omitted turns %j", async (change) => {
-  page = () => ({ data: [turn("B"), { ...failed, ...change }], nextCursor: null });
-  await run();
-  expect(reviewTerminal).not.toHaveBeenCalled();
-  expect(calls("thread/fork")).toHaveLength(0);
-});
-
-it("offers answers around standalone compaction and shows it as the first omitted item", async () => {
+it("offers cuts around standalone compaction with a precise omission", async () => {
   page = () => ({ data: [turn("A"), turn("B"), compact, turn("C")], nextCursor: null });
   await run();
   expect(reviewTerminal).toHaveBeenCalledOnce();
@@ -271,7 +326,7 @@ it("offers answers around standalone compaction and shows it as the first omitte
   expect(cuts.map(({ id }) => id)).toEqual(["A", "B", "C"]);
   expect(cuts[1]?.omitted).toBe('item "contextCompaction"');
   expect(calls("thread/fork")[0]?.params?.lastTurnId).toBe("B");
-  expect(calls("turn/start")).toHaveLength(1);
+  expect(spawn).toHaveBeenCalledTimes(2);
 });
 
 it("revalidates standalone compaction even when the displayed cuts are unchanged", async () => {
@@ -286,203 +341,287 @@ it("revalidates standalone compaction even when the displayed cuts are unchanged
 });
 
 it.each([
-  { itemsView: "summary" },
-  { status: "inProgress" },
-  { id: "B" },
-  { items: [{ type: "contextCompaction", id: "cB" }] },
-  { items: [...compact.items, user("unfinished")] },
-  { items: [...compact.items, { type: "fileChange", id: "open", status: "inProgress" }] },
-])("rejects malformed or incomplete compaction history %j", async (change) => {
-  page = () => ({ data: [turn("B"), { ...compact, ...change }], nextCursor: null });
+  [{ itemsView: "summary" }, 'item "contextCompaction"'],
+  [{ items: [...compact.items, user("unfinished")] }, 'item "contextCompaction"'],
+  [{ items: [{ type: "fileChange", id: "open", status: "inProgress" }] }, 'item "fileChange"'],
+  [{ items: [{ type: "unknown", id: "new" }] }, 'item "unknown"'],
+] as const)("keeps only the safe prefix before %j", async (change, omitted) => {
+  page = () => ({ data: [turn("A"), { ...compact, ...change }, turn("B")], nextCursor: null });
   await run();
-  expect(reviewTerminal).not.toHaveBeenCalled();
+  const { cuts } = vi.mocked(reviewTerminal).mock.calls[0]![1];
+  expect(cuts.map(({ id }) => id)).toEqual(["A"]);
+  expect(cuts[0]?.omitted).toBe(omitted);
   expect(calls("thread/fork")).toHaveLength(0);
 });
 
 it.each([
-  { sandbox: undefined },
-  { sandbox: { type: "dangerFullAccess" } },
-  { sandbox: { type: "externalSandbox" } },
-  { sandbox: { type: "ReadOnly" } },
-  { sandbox: { type: "readOnly", networkAccess: "yes" } },
-  { sandbox: { type: "readOnly", writableRoots: [dir] } },
-  { sandbox: { type: "workspaceWrite", writableRoots: ["relative"] } },
-  { approvalPolicy: "on-failure" },
-  { approvalPolicy: undefined },
-  { approvalPolicy: { granular: { rules: true } } },
-  { approvalPolicy: { granular: { ...granular, skill_approval: "yes" } } },
-  { approvalPolicy: { granular, extra: true } },
-  { approvalsReviewer: "auto_review" },
-  { approvalsReviewer: undefined },
-])("reports the fork but never starts under unexpected limits %j", async (change) => {
-  onFork = () => ({ ...response, ...change });
+  "duplicate",
+  "cursor",
+  "tool",
+  "partial",
+  "busy",
+  "active",
+  "edit",
+  "cancel",
+  "changed",
+  "!",
+])("refuses %s before fork", async (action) => {
+  let reads = 0;
+  page = (cursor) => {
+    const b = turn("B");
+    if (action === "partial") b.itemsView = "summary";
+    if (action === "busy") b.status = "inProgress";
+    if (action === "tool") b.items[1] = { type: "fileChange", id: "item", status: "inProgress" };
+    if (action === "edit" && reads++ > 0) b.items[2] = answer("changed");
+    if (action === "duplicate") return { data: [b], nextCursor: cursor ? null : "more" };
+    return {
+      data: action === "busy" ? [turn("A"), b] : [b],
+      nextCursor: action === "cursor" ? "again" : null,
+    };
+  };
+  if (action === "active")
+    replies["thread/read"] = () => ({ thread: { ...thread, status: { type: "active" } } });
+  if (action === "cancel") vi.mocked(reviewTerminal).mockResolvedValue(undefined);
+  if (action === "!") vi.mocked(reviewTerminal).mockResolvedValue({ cutId: "B", correction: "!x" });
+  if (action === "changed")
+    vi.mocked(reviewTerminal).mockImplementation(async () => {
+      vi.stubEnv("PATH", resolve(dir, "..", "other"));
+      return { cutId: "B", correction };
+    });
   await run();
-  expect(calls("turn/start")).toHaveLength(0);
-  expect(output).toContain("codex resume " + fork);
-  expect(output).toContain("unsent");
+  expect(calls("thread/fork")).toHaveLength(0);
+  if (action === "!") expect(output).toContain("shell escape");
+  expect(spawn).toHaveBeenCalledOnce();
 });
+
+function stopped() {
+  expect(spawn).toHaveBeenCalledOnce();
+  expect(output).toMatch(/unsent/i);
+  expect(output).toContain("Inspect native history");
+  expect(output).not.toContain("codex resume");
+  expect(process.exitCode).toBe(1);
+}
+
+function goalWarning(id = "child unknown") {
+  stopped();
+  expect(output).toContain(id);
+  expect(output).toContain(
+    "A copied goal may persist and redirect work. Before resuming, safely identify the child, clear its goal if needed and verify absence with native controls.",
+  );
+}
 
 it.each([
   { cwd: "/other" },
-  { thread: { ...response.thread, cwd: "/other" } },
-  { thread: { ...response.thread, ephemeral: true } },
-])("withholds resume for an unverified workspace or persistence %j", async (change) => {
-  onFork = () => ({ ...response, ...change });
+  { threadId: source },
+  { thread: { ...target, id: source } },
+  { thread: { ...target, id: "--evil" } },
+  { thread: { ...target, forkedFromId: undefined } },
+  { thread: { ...target, forkedFromId: fork } },
+  { thread: { ...target, cwd: "/other" } },
+  { thread: { ...target, ephemeral: true } },
+  { thread: { ...target, status: { type: "active" } } },
+])("never clears an unverified reply child %j", async (change) => {
+  replies["thread/fork"] = () => ({ ...response, ...change });
   await run();
-  expect(calls("turn/start")).toHaveLength(0);
-  expect(output).toContain(fork);
-  expect(output).toContain("unsent");
-  expect(output).toContain("unverified");
-  expect(output).toContain("Inspect native history");
-  expect(output).not.toContain("codex resume ");
+  goalWarning();
+  expect(calls("thread/goal/clear")).toHaveLength(0);
+  expect(output).not.toContain("evil");
 });
 
-it.each(["identity", "conflict", "lost"])(
-  "does not rely on %s as a validated fork",
+it.each(["abort", "notice alone", "conflict", "wrong reply", "request error", "loss"])(
+  "reports a possible copied goal on %s during creation",
   async (action) => {
-    onFork = () => {
-      if (action === "lost") {
-        event("thread/started", { thread: response.thread });
-        child.stdout.end();
-        return;
-      }
-      if (action === "conflict")
-        event("thread/started", { thread: { ...response.thread, id: source } });
-      return action === "identity" ? { ...response, thread } : response;
-    };
-    await run();
-    expect(calls("turn/start")).toHaveLength(0);
-    expect(output).not.toContain("codex resume ");
-    if (action === "lost") expect(output).toContain(fork);
-    expect(output).toContain("history");
-  },
-);
-
-it.each(["duplicate", "cursor", "tool", "partial", "busy", "edit", "cancel"])(
-  "refuses %s before fork",
-  async (action) => {
-    let reads = 0;
-    page = () => {
-      const b = turn("B");
-      if (action === "partial") b.itemsView = "summary";
-      if (action === "busy") b.status = "inProgress";
-      if (action === "tool") b.items[1] = { type: "fileChange", id: "item", status: "inProgress" };
-      if (action === "edit" && reads++ > 0) b.items[2] = answer("changed");
-      return {
-        data: action === "duplicate" ? [b, b] : [b],
-        nextCursor: action === "cursor" ? "again" : null,
-      };
-    };
-    if (action === "cancel") vi.mocked(reviewTerminal).mockResolvedValue(undefined);
-    await run();
-    expect(calls("thread/fork")).toHaveLength(0);
-  },
-);
-
-it("shows escaped progress, refuses requests immediately, and waits for the matching completion", async () => {
-  onStart = () => {
-    event("turn/completed", { threadId: source, turn: { id: "D", status: "completed" } });
-    event("turn/completed", { turn: { id: "X", status: "completed" } });
-    event("item/completed", { item: answer("message\n\x1b[2J") });
-    event("item/started", { item: { type: "commandExecution" } });
-    event("item/commandExecution/requestApproval", {}, 11);
-    event("item/fileChange/requestApproval", {}, 12);
-    event("item/permissions/requestApproval", {}, 13);
-    event("item/tool/requestUserInput", {}, 14);
-    finish("interrupted");
-  };
-  await run();
-  const replies = frames.filter((frame) => !frame.method);
-  expect(replies.map(({ id, result }) => [id, result])).toEqual([
-    [11, { decision: "cancel" }],
-    [12, { decision: "cancel" }],
-    [13, { permissions: {}, scope: "turn" }],
-    [14, undefined],
-  ]);
-  expect(replies[3]?.error).toBeDefined();
-  expect(output).not.toContain("\x1b");
-  expect(output).toContain("Agent:");
-  expect(output).toContain("commandExecution");
-  expect(output.match(/refused/gi)).toHaveLength(4);
-  expect(output).toContain("reply: interrupted");
-});
-
-it("skips blank live agent text and still refuses approval and reports completion", async () => {
-  onStart = () =>
-    setImmediate(() => {
-      event("item/completed", { item: answer(" \t\n ") });
-      event("item/commandExecution/requestApproval", {}, 11);
-      finish("completed");
-    });
-  await run();
-  expect(output).not.toContain("Agent:");
-  expect(frames).toContainEqual({ id: 11, result: { decision: "cancel" } });
-  expect(output).toContain("Refused command approval");
-  expect(output).toContain("reply: completed");
-});
-
-it.each([
-  { type: "webSearch", query: "private query" },
-  { type: "imageView", path: "/private/image" },
-])("shows only the lifecycle of $type without a status", async (item) => {
-  onStart = () => {
-    event("item/started", { item });
-    event("item/completed", { item });
-    finish("completed");
-  };
-  await run();
-  expect(output).toContain(`Tool: ${item.type} started\n`);
-  expect(output).toContain(`Tool: ${item.type} completed\n`);
-  expect(output).not.toContain("private");
-});
-
-it("does not infer input from completion or foreign turns", async () => {
-  streamInput = false;
-  onStart = () =>
-    setImmediate(() => {
-      event("item/completed", { turnId: "other", item: user(correction) });
-      event("item/completed", { item: user(correction.trim()) });
-      finish("completed");
-    });
-  await run();
-  expect(output).toContain("not observed");
-  expect(output).toContain("reply: completed");
-});
-
-it.each(["abort", "wrong reply", "request error"])(
-  "does not send after fork %s",
-  async (action) => {
-    onFork = () => {
+    replies["thread/fork"] = () => {
       if (action === "abort") stop.abort();
-      else
+      if (action === "notice alone") {
+        event("thread/started", { thread: target });
+        child.stdout.end();
+      }
+      if (action === "conflict") {
+        event("thread/started", { thread: { ...target, id: source } });
+        return response;
+      }
+      if (action === "loss") child.stdout.write("private\n");
+      if (action === "wrong reply" || action === "request error")
         child.stdout.write(
           JSON.stringify({
             id: action === "wrong reply" ? 999 : calls("thread/fork")[0]?.id,
             error: { message: "private" },
           }) + "\n",
         );
-      return response;
+      return undefined;
     };
     await run();
-    expect(calls("turn/start")).toHaveLength(0);
-    expect(output).not.toContain("private");
-    expect(output).toContain("unsent");
+    goalWarning();
+    expect(calls("thread/goal/clear")).toHaveLength(0);
+    if (action === "notice alone") expect(output).toContain(fork);
   },
 );
 
-it.each(["failed", "abort", "lost"])(
-  "separates observed input from %s status; never resends",
-  async (action) => {
-    onStart = () => {
-      if (action === "failed") finish("failed");
-      else if (action === "lost") child.stdout.end();
-      else setImmediate(() => stop.abort());
+it.each([
+  ["clear", {}],
+  ["clear", { cleared: "true" }],
+  ["get", {}],
+  ["get", { goal: { objective: "private" } }],
+  ["get", { goal: { threadId: fork, objective: "private" } }],
+  ["get", { goal: false }],
+] as const)("requires affirmative protocol evidence at %s: %j", async (method, result) => {
+  replies["thread/goal/" + method] = () => result;
+  await run();
+  goalWarning(fork);
+  expect(output).not.toContain("child unknown");
+  expect(calls("thread/goal/get")).toHaveLength(method === "clear" ? 0 : 1);
+});
+
+it.each(["clear", "get"])("rejects a conflicting thread ID on goal %s", async (method) => {
+  replies["thread/goal/" + method] = () => ({ threadId: source, cleared: true, goal: null });
+  await run();
+  goalWarning();
+  if (method === "clear") expect(calls("thread/goal/get")).toHaveLength(0);
+});
+
+it.each(["clear", "get"])("warns on cancellation during goal %s", async (method) => {
+  replies["thread/goal/" + method] = () => stop.abort();
+  await run();
+  goalWarning(fork);
+});
+
+it.each(["turn/started", "item/started", "thread/status/changed"])(
+  "stops unexpected work: %s",
+  async (method) => {
+    replies["thread/goal/clear"] = () => {
+      event(method, { threadId: fork, status: { type: "active" } });
+      return { cleared: true };
     };
     await run();
-    expect(calls("turn/start")).toHaveLength(1);
-    expect(output).toContain("Exact correction observed in userMessage");
-    expect(output).toContain(action === "failed" ? "reply: failed" : "reply: unknown");
-    expect(output).toContain("history");
-    expect(output).toContain("codex resume " + fork);
+    expect(calls("thread/goal/get")).toHaveLength(0);
+    goalWarning(fork);
+  },
+);
+
+it("rejects unsolicited requests with protocol errors, never permissions", async () => {
+  replies["thread/goal/get"] = () => {
+    event("item/commandExecution/requestApproval", {}, 50);
+    event("item/permissions/requestApproval", {}, 51);
+    return { goal: null };
+  };
+  await run();
+  expect(frames.filter((f) => !f.method)).toEqual(
+    [50, 51].map((id) => ({ id, error: { code: -32601, message: expect.any(String) } })),
+  );
+  goalWarning(fork);
+});
+
+it.each(["before reply", "during drain"])("rejects conflicting ID %s", async (when) => {
+  const other = "12345678-1234-4000-a000-123456789aaa";
+  replies["thread/fork"] = () => {
+    if (when === "before reply") event("thread/goal/updated", { threadId: other });
+    return response;
+  };
+  drain = () => {
+    if (when === "during drain")
+      event("thread/status/changed", { threadId: other, status: { type: "idle" } });
+    close();
+  };
+  await run();
+  goalWarning();
+  if (when === "before reply") expect(calls("thread/goal/clear")).toHaveLength(0);
+});
+
+it.each(["before reply", "on readback", "during drain"])(
+  "rejects a conflicting goal owner %s",
+  async (when) => {
+    const goal = { threadId: source, objective: "private" };
+    const update = () => event("thread/goal/updated", { threadId: fork, goal });
+    replies["thread/fork"] = () => {
+      if (when === "before reply") update();
+      return response;
+    };
+    replies["thread/goal/get"] = () => ({ goal: when === "on readback" ? goal : null });
+    drain = () => {
+      if (when === "during drain") update();
+      close();
+    };
+    await run();
+    goalWarning();
+    expect(calls("thread/goal/clear")).toHaveLength(when === "before reply" ? 0 : 1);
+    expect(calls("thread/goal/get")).toHaveLength(when === "before reply" ? 0 : 1);
+  },
+);
+
+it.each(["thread/reverted", "thread/deleted"])("rejects %s during drain", async (method) => {
+  drain = () => {
+    event(method, { threadId: fork });
+    close();
+  };
+  await run();
+  expect(calls("thread/goal/get")).toHaveLength(1);
+  goalWarning("child " + fork);
+});
+
+it.each(["id", "parent", "cwd"])("invalidates a conflicting %s even on drain", async (field) => {
+  drain = () => {
+    const change = field === "parent" ? { forkedFromId: fork } : { [field]: source };
+    event("thread/started", { thread: { ...target, ...change } });
+    close();
+  };
+  await run();
+  goalWarning();
+});
+
+it.each(["premature", "nonzero", "signal", "forced", "protocol", "work", "request", "goal"])(
+  "requires a clean App Server close, not %s",
+  async (action) => {
+    replies["thread/goal/get"] = () => {
+      if (action === "premature") child.emit("exit", 0);
+      return { goal: null };
+    };
+    drain = () => {
+      if (action === "forced") return;
+      if (action === "protocol") child.stdout.write("private\n");
+      if (action === "work") event("turn/started", { threadId: fork });
+      if (action === "request") event("unsafe", {}, 100);
+      if (action === "goal") event("thread/goal/updated", { threadId: fork, goal: {} });
+      if (action === "signal") close(null, "SIGTERM");
+      else close(action === "nonzero" ? 1 : 0);
+    };
+    await run();
+    stopped();
+    if (action === "goal") goalWarning(fork);
+    if (action === "forced") expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+  },
+);
+
+it.each(["missing", "changed", "abort", "spawn error", "exit", "signal"])(
+  "distinguishes definite non-launch from uncertain delivery on %s after goal isolation",
+  async (action) => {
+    drain = () => {
+      if (action === "missing") executable.mockReturnValue(undefined);
+      if (action === "changed") vi.stubEnv("PATH", resolve(dir, "..", "other"));
+      if (action === "abort") stop.abort();
+      close();
+    };
+    spawn.mockImplementationOnce(() => {
+      const proc = new EventEmitter();
+      queueMicrotask(() => {
+        if (action === "spawn error") proc.emit("error", new Error("private"));
+        else {
+          proc.emit("spawn");
+          proc.emit("close", action === "exit" ? 1 : null, action === "exit" ? null : "SIGTERM");
+        }
+      });
+      return proc;
+    });
+    await run();
+    expect(output).toContain(fork);
+    if (action === "exit" || action === "signal") {
+      expect(output).toContain("uncertain");
+      expect(output).not.toMatch(/codex resume|unsent/);
+      expect(output).toContain("Inspect native history");
+    } else {
+      expect(output).toMatch(/unsent/i);
+      expect(output).toContain("codex resume " + fork);
+    }
+    expect(spawn).toHaveBeenCalledTimes(["missing", "changed", "abort"].includes(action) ? 1 : 2);
   },
 );

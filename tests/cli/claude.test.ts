@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { delimiter, resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { washClaude } from "../../src/cli/claude.js";
 import { reviewTerminal } from "../../src/cli/review.js";
@@ -59,6 +60,7 @@ const events = (...args: unknown[]) => {
 
 beforeEach(() => {
   output = "";
+  vi.stubEnv("PATH", resolve(dir, "..", "native tools"));
   vi.spyOn(process.stderr, "write").mockImplementation((data) => {
     output += data;
     return true;
@@ -71,6 +73,7 @@ beforeEach(() => {
   api.spawn.mockImplementation(() => events("close", 0, null));
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   vi.resetAllMocks();
   process.exitCode = undefined;
@@ -96,6 +99,7 @@ it("selects only final fragments, rereads and hands the fork literal argv once",
   );
   expect(output).toContain("handover");
   expect(output).toContain("delivery");
+  expect(output).not.toContain("claude --resume");
   expect(output).not.toContain(correction);
 });
 
@@ -108,16 +112,36 @@ const image = {
 };
 const error = row(12, "assistant", text("private error"), "C", "stop_sequence");
 const refusal = row(10, "assistant", [], "C", "refusal");
-const beforeFallback = [prompt, refusal, { ...system, uuid: id(11) }];
-const fallback = row(12, "assistant", text("private error"), "fallback", "stop_sequence");
+const partialBatch = [
+  prompt,
+  row(
+    13,
+    "assistant",
+    [
+      { type: "tool_use", id: "a" },
+      { type: "tool_use", id: "b" },
+    ],
+    "batch",
+    "tool_use",
+  ),
+  row(14, "user", [{ type: "tool_result", tool_use_id: "a" }]),
+];
 
 it.each([
   ["opaque system notice", [system, prompt, reply], "system message"],
-  ["interrupt", [prompt, row(10, "user", text("[Request interrupted by user]"))], 'user "C"'],
+  ["partial after notice", [system, prompt], "system message"],
+  ["unanswered image", [row(9, "user", [image])], "user (non-text content)"],
+  ["unfinished prompt", [prompt], 'user "C"'],
+  ["unfinished answer", [prompt, row(10, "assistant", text("x"), "C")], 'user "C"'],
+  ["extra input", [prompt, row(10, "user", "more input")], 'user "C"'],
+  ["partial tool batch", partialBatch, 'user "C"'],
+  ["split tool batch", [...partialBatch, reply], 'user "C"'],
+  ["opaque body", [prompt, { ...reply, message: null }], 'user "C"'],
+  ["assistant without prompt", [reply], "assistant message"],
   ["stop sequence", [prompt, error], 'user "C"'],
   ["API error", [prompt, system, { ...system, uuid: id(11) }, error], 'user "C"'],
   ["refusal", [prompt, refusal], 'user "C"'],
-  ["refusal with failed fallback", [...beforeFallback, fallback], 'user "C"'],
+  ["reused discarded ID", [prompt, refusal, { ...system, uuid: id(11) }, error], 'user "C"'],
   ["image input", [row(9, "user", [image]), reply], "user (non-text content)"],
   ["image answer", [prompt, row(10, "assistant", [image], "C", "end_turn")], 'user "C"'],
 ] as const)("keeps only earlier answers before %s", async (_name, tail, omitted) => {
@@ -132,11 +156,13 @@ it.each([
   expect(output).not.toContain("private");
 });
 
-it("does not cut before an unsupported final fragment of the same answer", async () => {
-  api.getSessionMessages.mockResolvedValue([
-    ...history,
-    row(9, "assistant", [image], "later", "end_turn"),
-  ]);
+it.each([
+  ["unsupported final fragment", [row(9, "assistant", [image], "later", "end_turn")]],
+  ["unfinished final fragment", [row(9, "assistant", text("more"), "later")]],
+  ["separated fragment", [system, row(11, "assistant", text("x"), "later", "end_turn")]],
+  ["reused response", [prompt, row(11, "assistant", text("x"), "later", "end_turn")]],
+] as const)("excludes %s, preserving independent cuts", async (_name, tail) => {
+  api.getSessionMessages.mockResolvedValue([...history, ...tail]);
   vi.mocked(reviewTerminal).mockResolvedValue({ ...choice, cutId: id(8) });
   await run();
   expect(vi.mocked(reviewTerminal).mock.calls[0]![1].cuts.map((cut) => cut.id)).toEqual([id(6)]);
@@ -157,32 +183,18 @@ it("revalidates even undisplayed contents after a system barrier", async () => {
 
 it.each([
   ["compacted view", [system, ...history]],
-  ["partial after notice", [...history, system, prompt]],
-  ["unanswered image", [...history, row(9, "user", [image])]],
-  ["unproved interruption", [...history, prompt, row(10, "user", "more input")]],
-  ["unfinished answer", [...history, prompt, row(10, "assistant", [image], "C")]],
+  ["split tool batch", [...partialBatch, reply]],
   [
-    "unfinished fallback",
-    [...history, ...beforeFallback, row(12, "assistant", text("x"), "fallback")],
+    "tool results across a system row",
+    [...partialBatch, system, row(15, "user", [{ type: "tool_result", tool_use_id: "b" }]), reply],
   ],
-  ["reused response after refusal", [...history, ...beforeFallback, error]],
-  [
-    "split tool",
-    [
-      ...history,
-      prompt,
-      row(13, "assistant", [{ type: "tool_use", id: "t" }], "tool", "tool_use"),
-      system,
-      row(14, "user", [{ type: "tool_result", tool_use_id: "t" }]),
-      reply,
-    ],
-  ],
+  ["foreign session after notice", [...history, system, { ...reply, session_id: fork }]],
   ["repeated UUID after notice", [...history, system, prompt, { ...reply, uuid: id(6) }]],
   ["unknown ancestry", [...history, system, prompt, { ...reply, parent_tool_use_id: "x" }]],
-  ["split fragment", [...history, system, row(11, "assistant", text("x"), "later", "end_turn")]],
+  ["reused tool response", [...history, system, row(11, "assistant", text("x"), "call")]],
   ["open tool", history.slice(0, 3)],
   ["missing result", history.filter(({ uuid }) => uuid !== id(4))],
-  ["partial", history.slice(0, 7)],
+  ["partial", history.slice(0, 4)],
   [
     "reused response",
     [...history.slice(0, 7), row(8, "assistant", text("x"), "answer", "end_turn")],
@@ -197,10 +209,26 @@ it.each([
   expect(api.forkSession).not.toHaveBeenCalled();
 });
 
-it.each(["unavailable", "workspace", "edit", "cancel", "split"])(
+it("skips relative PATH entries and Windows current-drive roots", async () => {
+  vi.stubEnv(
+    "PATH",
+    ["", ".", "bin", ...(process.platform === "win32" ? ["\\local", "C:bin"] : [])].join(delimiter),
+  );
+  await run();
+  expect(api.executable).not.toHaveBeenCalled();
+  expect(api.getSessionInfo).not.toHaveBeenCalled();
+  expect(api.spawn).not.toHaveBeenCalled();
+});
+
+it.each(["unavailable", "changed", "workspace", "edit", "cancel", "split"])(
   "does not fork on %s",
   async (action) => {
     if (action === "unavailable") api.executable.mockReturnValue(undefined);
+    if (action === "changed")
+      vi.mocked(reviewTerminal).mockImplementation(async () => {
+        vi.stubEnv("PATH", resolve(dir, "..", "other"));
+        return choice;
+      });
     if (action === "workspace")
       api.getSessionInfo.mockResolvedValue({ sessionId: session, cwd: "/other" });
     if (action === "edit") {
@@ -243,8 +271,27 @@ it.each(["error", "exit", "signal"])("preserves the ID after handover %s", async
       : events("close", action === "exit" ? 1 : null, action === "exit" ? null : "SIGTERM"),
   );
   await run();
-  expect(output).toContain("claude --resume " + fork);
+  expect(output).toContain(fork);
+  if (action === "error") expect(output).toContain("claude --resume " + fork);
+  else expect(output).not.toContain("claude --resume");
   expect(output).not.toMatch(/private|--flag/);
   expect(output).toMatch(action === "error" ? /unsent/ : /uncertain/);
   expect(api.spawn).toHaveBeenCalledTimes(1);
+});
+
+it("stops an interactive child on abort without inferring non-launch", async () => {
+  const stop = new AbortController();
+  const child = Object.assign(new EventEmitter(), { kill: vi.fn() });
+  api.spawn.mockImplementation(() => {
+    queueMicrotask(() => {
+      child.emit("spawn");
+      stop.abort();
+      child.emit("close", null, "SIGTERM");
+    });
+    return child;
+  });
+  await run(stop);
+  expect(child.kill).toHaveBeenCalledOnce();
+  expect(output).toMatch(/uncertain.*Inspect native history/);
+  expect(output).not.toMatch(/unsent|claude --resume/);
 });

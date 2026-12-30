@@ -12,7 +12,11 @@ import { join, parse, relative } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PiEntry, PiMessage } from "../../src/pi/session.js";
 
-const { open, output } = vi.hoisted(() => ({ open: vi.fn(), output: vi.fn() }));
+const { open, output, project } = vi.hoisted(() => ({
+  open: vi.fn(),
+  output: vi.fn(),
+  project: vi.fn(),
+}));
 vi.mock("node:fs", async (load) => ({
   ...(await load<typeof import("node:fs")>()),
   writeSync: output,
@@ -20,6 +24,7 @@ vi.mock("node:fs", async (load) => ({
 vi.mock("@earendil-works/pi-coding-agent", () => ({
   VERSION: "1.10.0",
   SessionManager: { open },
+  buildSessionProjection: project,
   getSelectListTheme: () => ({}),
 }));
 vi.mock("@earendil-works/pi-tui", () => ({
@@ -95,7 +100,7 @@ type Dialog = (
   done: (value?: string) => void,
 ) => Component;
 
-function fixture() {
+function fixture(...beforeB: PiEntry[]) {
   const root = mkdtempSync(join(tmpdir(), "wash-pi-"));
   roots.push(root);
   const cwd = join(root, "work");
@@ -107,7 +112,17 @@ function fixture() {
   writeFileSync(file, "synthetic source");
   writeFileSync(target, "synthetic target");
   const branch = history();
-  const kept = structuredClone(branch.slice(0, 6));
+  if (beforeB.length) {
+    branch[5]!.parentId = beforeB.at(-1)!.id;
+    branch.splice(5, 0, ...beforeB);
+  }
+  const kept = structuredClone(branch.slice(0, 6 + beforeB.length));
+  // Plain histories only. Tests with edits or compaction supply Pi's projected messages.
+  project.mockImplementation((entries: PiEntry[], cutId: string) => ({
+    messages: entries
+      .slice(0, entries.findIndex(({ id }) => id === cutId) + 1)
+      .flatMap(({ message }) => message ?? []),
+  }));
   kept.push({ id: "init", parentId: "B", type: "message", message: { role: "system" } });
   const manager = (id: string, path: string, entries: PiEntry[]) => ({
     getCwd: () => cwd,
@@ -243,6 +258,10 @@ describe("/wash", () => {
       position: "at",
       withSession: expect.any(Function),
     });
+    expect(project).toHaveBeenCalledTimes(2);
+    expect(project).toHaveBeenNthCalledWith(1, f.branch, "B");
+    expect(project).toHaveBeenNthCalledWith(2, f.kept.slice(0, -1), "B");
+    expect(project.mock.invocationCallOrder[0]).toBeLessThan(f.fork.mock.invocationCallOrder[0]!);
     expect(f.active.getEntries).not.toHaveBeenCalled();
     expect(f.active.branch).not.toHaveBeenCalled();
     expect(f.sent).toHaveBeenCalledExactlyOnceWith(correction, { expandPromptTemplates: false });
@@ -371,12 +390,14 @@ describe("/wash", () => {
     expect(existsSync(missing)).toBe(false);
   });
 
-  it.each(["branch", "leaf", "busy", "file", "directory", "workspace"])(
+  it.each(["branch", "discarded row", "leaf", "busy", "file", "directory", "workspace"])(
     "rejects intervening %s changes after review",
     async (change) => {
       const f = fixture();
       f.confirm.mockImplementation(() => {
         if (change === "branch") f.branch[0]!.message!.content = "changed in place";
+        if (change === "discarded row")
+          f.branch.at(-1)!.message!.content = [{ type: "text", text: "changed in place" }];
         if (change === "leaf") f.active.getLeafId = () => "B";
         if (change === "busy") f.ctx.isIdle = () => false;
         if (change === "file") writeFileSync(f.file, "external append or replacement");
@@ -396,31 +417,103 @@ describe("/wash", () => {
       if (problem === "tool result") f.branch[4]!.message!.toolCallId = "other";
       else if (problem === "error") f.branch[5]!.message!.stopReason = "error";
       else {
-        // A summary or edit during a tool batch is not itself a legal cut.
         f.branch.splice(4, 0, {
           type: problem,
-          id: "barrier",
+          id: "invalid",
           parentId: "call",
-          firstKeptEntryId: "uA",
-          targetId: "uA",
+          firstKeptEntryId: "missing",
+          targetId: "missing",
         });
-        f.branch[5]!.parentId = "barrier";
+        f.branch[5]!.parentId = "invalid";
       }
       await f.run();
       expect(f.pages[0]?.join(" ")).toContain('assistant "Answer A"');
+      expect(project).not.toHaveBeenCalled();
       expect(f.fork).not.toHaveBeenCalled();
     },
   );
 
+  it("accepts a native edit and compaction with a relocated label and remapped anchor", async () => {
+    const edit = {
+      type: "context_edit",
+      id: "edit",
+      parentId: "result",
+      targetId: "uB",
+      replacement: { content: "edited B" },
+    };
+    const f = fixture(edit, {
+      type: "compaction",
+      id: "compact",
+      parentId: "edit",
+      firstKeptEntryId: "label",
+    });
+    f.branch[2]!.parentId = "label";
+    f.branch.splice(2, 0, { type: "label", id: "label", parentId: "A", targetId: "A" });
+    f.kept[6]!.firstKeptEntryId = "uB";
+    f.kept.at(-1)!.parentId = "moved";
+    f.kept.splice(-1, 0, { type: "label", id: "moved", parentId: "B", targetId: "A" });
+    project.mockReturnValue({
+      messages: [
+        { role: "compactionSummary", summary: "A" },
+        { role: "user", content: "edited B" },
+        f.kept[3]!.message,
+        f.kept[4]!.message,
+        f.kept[7]!.message,
+      ],
+    });
+    await f.run();
+    expect(f.fork).toHaveBeenCalledExactlyOnceWith("B", expect.anything());
+    expect(f.sent).toHaveBeenCalledOnce();
+    expect(f.notices.at(-1)).toContain("observed once");
+  });
+
+  it.each(["result", "call"])("refuses B when Pi hides only the tool %s", async (hidden) => {
+    const edit = { type: "context_edit", targetId: "result", replacement: null };
+    const compact = { type: "compaction", firstKeptEntryId: "result" };
+    const f = fixture({
+      id: "change",
+      parentId: "result",
+      ...(hidden === "result" ? edit : compact),
+    });
+    const messages = f.branch.map((entry) => entry.message);
+    project.mockReturnValue({
+      messages:
+        hidden === "result"
+          ? [...messages.slice(0, 4), messages[6]]
+          : [{ role: "compactionSummary", summary: "through call" }, messages[4], messages[6]],
+    });
+    await f.run();
+    expect(f.confirm).toHaveBeenCalledOnce();
+    expect(project).toHaveBeenCalledExactlyOnceWith(f.branch, "B");
+    expect(f.fork).not.toHaveBeenCalled();
+    expect(f.sent).not.toHaveBeenCalled();
+    expect(f.notices.at(-1)).toContain("tool");
+  });
+
   it("keeps the cut before a later compaction and escapes untrusted omitted text", async () => {
     const f = fixture();
-    f.branch[6] = { type: "compaction", parentId: "B", id: "uC", firstKeptEntryId: "uA" };
-    Object.assign(f.branch[6], { summary: "unsafe\x1b[2J\nstatus" });
-    f.actions.splice(0, 2);
+    const omitted = {
+      type: "compaction",
+      parentId: "B",
+      id: "later",
+      firstKeptEntryId: "result",
+      summary: "unsafe\x1b[2J\nstatus",
+    };
+    f.branch[6]!.parentId = omitted.id;
+    f.branch.splice(6, 0, omitted);
     await f.run();
     expect(f.pages.flat().join(" ")).toContain(
       'First omitted: compaction "unsafe\\u001b[2J\\nstatus"',
     );
+    expect(f.sent).toHaveBeenCalledOnce();
+  });
+
+  it("labels an unreadable first omission instead of skipping to the next answer", async () => {
+    const f = fixture();
+    delete f.branch[6]!.message;
+    f.actions.splice(0, 2);
+    await f.run();
+    expect(f.pages.flat()).toContain("First omitted: message (no text)");
     expect(f.sent).toHaveBeenCalledOnce();
   });
 
@@ -469,6 +562,7 @@ describe("/wash", () => {
         expect(open).toHaveBeenCalledExactlyOnceWith(realpathSync.native(f.target));
         expect(fatal).toContain("pi --session fork --session-dir");
         expect(fatal).toContain(realpathSync.native(f.dir));
+        expect(output).toHaveBeenLastCalledWith(1, expect.stringContaining("pi --session fork"));
       } else expect(fatal).toContain("session picker");
       expect([f.notices, output.mock.calls].flat(2).join(" ")).not.toContain("sensitive");
     },
@@ -478,11 +572,16 @@ describe("/wash", () => {
     "original",
     "conflicting",
     "missing",
+    "unreadable ID",
+    "header ID",
     "workspace",
     "file",
     "unsaved",
     "busy",
+    "parent session",
     "prefix",
+    "retained ID",
+    "projection",
     "intervening user",
     "context_edit",
   ])("does not send on %s replacement", async (problem) => {
@@ -490,24 +589,45 @@ describe("/wash", () => {
     if (problem === "original") f.replacement.getSessionId = () => "source";
     if (problem === "conflicting") open.mockReturnValue({ getSessionId: () => "other" });
     if (problem === "missing") f.replacement.getSessionId = () => "";
+    if (problem === "unreadable ID")
+      f.replacement.getSessionId = () => {
+        throw new Error("sensitive host diagnostic");
+      };
+    if (problem === "header ID") {
+      const header = f.replacement.getHeader();
+      f.replacement.getHeader = () => ({ ...header, id: "other" });
+    }
     if (problem === "workspace") f.next.cwd = f.root;
     if (problem === "file") f.replacement.getSessionFile = () => f.file;
     if (problem === "unsaved") f.replacement.getSessionFile = () => undefined;
     if (problem === "busy") f.next.isIdle = () => false;
+    if (problem === "parent session") {
+      const header = f.replacement.getHeader();
+      f.replacement.getHeader = () => ({ ...header, parentSession: "other" });
+    }
     if (problem === "prefix") f.kept[0]!.message!.content = "different";
+    if (problem === "retained ID") {
+      f.kept[0]!.id = "different";
+      f.kept[1]!.parentId = "different";
+    }
+    if (problem === "projection") {
+      const messages = f.kept.slice(0, -1).map((entry) => entry.message);
+      project.mockReturnValueOnce({ messages }).mockReturnValueOnce({
+        messages: [{ role: "user", content: "different" }, ...messages.slice(1)],
+      });
+    }
     if (problem === "intervening user") f.kept.at(-1)!.message!.role = "user";
     if (problem === "context_edit") f.kept.at(-1)!.type = "context_edit";
     await f.run();
     expect(f.fork).toHaveBeenCalledOnce();
     expect(f.sent).not.toHaveBeenCalled();
     expect(f.notices.at(-1)).toContain("Correction unsent");
-    if (problem === "conflicting") {
-      expect(f.notices.at(-1)).toMatch(/unverified/i);
-      expect(f.notices.at(-1)).toContain("other");
-      expect(f.notices.at(-1)).toMatch(/\bfork\b/);
-      expect(f.notices.at(-1)).toContain("Inspect native history");
-      expect(f.notices.join(" ")).not.toContain("pi --session ");
-    } else expect(f.notices.at(-1)).toContain("pi --session fork");
+    expect(f.notices.at(-1)).toMatch(/unverified|not verified/i);
+    if (problem === "conflicting") expect(f.notices.at(-1)).toContain("other");
+    expect(f.notices.at(-1)).toMatch(/\bfork\b/);
+    expect(f.notices.at(-1)).toContain("Inspect native history");
+    expect(f.notices.at(-1)).toContain("session picker");
+    expect(f.notices.join(" ")).not.toMatch(/pi --session |sensitive/);
   });
 
   it("never opens a shutdown target inside the workspace", async () => {
@@ -543,7 +663,7 @@ describe("/wash", () => {
       notice = f.notices.join(" ");
     });
     await f.run();
-    expect(notice).toContain("pi --session fork --session-dir");
+    expect(notice).toContain("Pi fork fork. Sending now.");
     expect(notice).toContain(realpathSync.native(f.dir));
   });
 
@@ -564,7 +684,7 @@ describe("/wash", () => {
     expect(open).not.toHaveBeenCalled();
     expect(stale).not.toHaveBeenCalled();
     expect(f.sent).toHaveBeenCalledOnce();
-    expect(f.notices.join(" ")).toContain("pi --session fork");
+    expect(f.notices.at(-1)).toContain("observed once in Pi fork fork");
   });
 
   it.each([
@@ -602,9 +722,9 @@ describe("/wash", () => {
     if (mode === "delayed") f.kept.push(user);
     expect(f.sent).toHaveBeenCalledOnce();
     expect(f.notices.at(-1)).toMatch(
-      /uncertain.*Inspect native history first.*Do not resend.*pi --session fork/,
+      /Pi fork fork.*uncertain.*Inspect native history first.*Do not resend/,
     );
-    expect(f.notices.join(" ")).not.toMatch(/observed once|sensitive|literal/);
+    expect(f.notices.join(" ")).not.toMatch(/observed once|sensitive|literal|pi --session /);
   });
 
   it("counts the exact user addition even when the assistant fails", async () => {

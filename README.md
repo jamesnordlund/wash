@@ -2,7 +2,7 @@
 
 Wash forks a saved conversation at the last answer you want to keep. You choose that answer and write the next user message. For example, keep the agent's diagnosis, drop the wrong fix and the debate that followed, and ask for a smaller change.
 
-**Wash doesn't roll back files or Git.** It leaves the original session intact. The agent can run commands and change files under native permissions. Codex starts work **before** you resume. Claude's interactive delivery is unverified. Start with a disposable session.
+**Wash doesn't roll back files or Git.** It leaves the original session intact. After confirmation the agent can act immediately under native permissions, including automatic approvals. Claude and Codex receive your correction **in process arguments** that other processes may read. Don't include secrets. Start with a disposable session; [interactive delivery through Wash remains unverified for both CLIs](docs/compatibility.md).
 
 ## Build first
 
@@ -32,27 +32,31 @@ pi -e "$WASH/packages/pi/extension.ts"
 
 Use `/resume` to pick the saved session, [`/session`](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/usage.md#continue-or-start-over) to check its ID, then `/wash` on the active branch. For custom storage add `--session-dir "$DIR"` at launch, using the original absolute directory.
 
-Browse with **Previous turn** or **Next turn**, then choose **Use this cut**. Follow the editor's newline and review keys. Choose **Continue review** through the pages, then **Edit**, **Cancel** or **Fork and send**. Esc cancels. Pi switches to the fork before sending.
+Browse with **Previous turn** or **Next turn**, then choose **Use this cut**. Follow the editor's newline and review keys. Choose **Continue review** through the pages, then **Edit**, **Cancel** or **Fork and send**. Esc cancels. Pi can keep answers after context edits or compaction. Wash [checks what Pi would restore](docs/multi-harness.md#pi-the-active-branch) before forking and verifies the new session before sending.
 
 ### Claude Code 2.1.358
 
-In the source session (picker: `claude --resume`), use [`/status`](https://github.com/anthropics/claude-code/blob/v2.1.358/CHANGELOG.md?plain=1#L66) to get the full session ID. Exit to the shell and replace `SESSION_UUID` with that lowercase UUID.
+In the source session (picker: `claude --resume`), use [`/status`](https://github.com/anthropics/claude-code/blob/v2.1.358/CHANGELOG.md?plain=1#L66) to get the full session ID. Exit to the shell and set `SESSION_UUID` to that lowercase UUID.
 
 ```sh
-node "$WASH/dist/cli/bin.js" claude SESSION_UUID
+node "$WASH/dist/cli/bin.js" claude "$SESSION_UUID"
 ```
 
-The Agent SDK 0.3.358 forks locally. Wash then launches interactive Claude with your correction **visible in process arguments**. Don't include secrets. Claude can expand shortcuts, so Wash rejects `@` anywhere and `/` or `!` as the first nonspace character. Wash passes through your existing environment and login. Claude may prompt at startup. Neither literal interactive delivery nor subscription or billing behavior is verified. [Claude details](docs/claude-code.md)
+The Agent SDK 0.3.358 forks locally. Wash launches interactive Claude with your existing environment. Claude can expand shortcuts, so Wash rejects `@` anywhere and `/` or `!` as the first nonspace character. Watch for startup prompts. Account selection, subscription use and billing are unverified. [Claude limits](docs/claude-code.md)
 
 ### Codex 0.179.0
 
-In the source thread (picker: `codex resume`), open `/status` and find the **Session** tab or section. Copy its [Session](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/tui/src/status/card.rs#L881-L887) ID, not **Forked from**. Exit to the shell and replace `THREAD_UUID` with that full lowercase UUID.
+**New safety limitation:** Wash requires exactly Codex 0.179.0 for experimental goal deferral. This is not a minimum, a previous pin or the Wash client version.
+
+In the source thread (picker: `codex resume`), open `/status` and find the **Session** tab or section. Copy its [Session](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/tui/src/status/card.rs#L881-L887) ID, not **Forked from**. Exit to the shell and set `THREAD_UUID` to that full lowercase UUID.
 
 ```sh
-node "$WASH/dist/cli/bin.js" codex THREAD_UUID
+node "$WASH/dist/cli/bin.js" codex "$THREAD_UUID"
 ```
 
-After confirmation, Wash forks via App Server, routes approvals to you and starts the turn immediately. Wash refuses approval requests during that turn, which can interrupt the reply but won't prevent already permitted actions. Attachments may survive the cut. Wait for the result, then use the printed `codex resume` command **without a prompt**. Ordinary CLI resume and routing there remain unverified. [Pi and Codex details](docs/multi-harness.md)
+Wash rejects `!` as the very first character of a correction because Codex treats it as a shell escape. Thread attachments may survive the cut.
+
+Wash defers goal continuation when forking, clears the copied goal **only on the verified fork** and checks that it's gone. After a clean App Server shutdown, Wash launches interactive `codex resume` with your correction. It can submit immediately under your existing permissions, including automatic approvals. [How the fork works](docs/multi-harness.md#codex-native-resume)
 
 ## Terminal keys for Claude and Codex
 
@@ -64,7 +68,7 @@ Before confirmation, **Ctrl-C** or **Ctrl-D** cancels without a fork or send. Ou
 
 ## If something goes wrong
 
-**Don't repeat the correction or run Wash again to fix a missing reply.** Note any fork ID. Check native history first: even an interrupted reply can leave the correction saved. See [limits and recovery by phase](docs/limitations.md) and [what was verified](docs/compatibility.md).
+**Don't repeat the correction or run Wash again to fix a missing reply.** Inspect native history without resuming. A provisional ID isn't a recovery target. If Codex may have created a fork, even on cancellation, a copied goal may persist and redirect work. Before resuming, safely identify the fork, clear its goal if needed and verify absence with native controls. See [limits and recovery by phase](docs/limitations.md).
 
 Upgrading? Disable old skills, plugins and extensions separately. Nothing migrates. To back out, stop invoking Wash and unload the extension. Native forks and any agent changes remain.
 

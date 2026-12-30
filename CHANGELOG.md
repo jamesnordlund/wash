@@ -12,10 +12,11 @@ This project is experimental pre-alpha software. The format is loosely based on
 ### Changed
 
 - Pick a completed answer, review the retained and omitted history excerpts and your full correction, then confirm once. Wash rechecks the source before asking the host to fork. It doesn't roll back files or Git. The agent can act under native permissions.
-- Pi 1.10.0: use `/wash` in ordinary interactive Pi. It switches to the fork before sending, rather than showing text for manual copy.
-- Claude Code 2.1.358: use the terminal command to fork with Agent SDK 0.3.358 and hand off to interactive Claude. The correction appears in process arguments. Interactive delivery, subscription use and billing remain unverified.
-- Codex 0.179.0: use the terminal command to fork and start a turn via App Server **before resume**. Wash routes approvals to the user and refuses requests during that turn. Ordinary CLI resume and routing there remain unverified.
-- Recover on the existing fork. [Inspect history first](docs/limitations.md#after-a-stop-or-interruption); a failed reply can leave a saved correction.
+- Pi 1.10.0: `/wash` can keep answers after compaction or context edits. It checks the context Pi will restore and sends only in the verified replacement session.
+- Claude Code 2.1.358: Wash can offer an earlier completed answer before an unsupported or unfinished tail. It forks with Agent SDK 0.3.358 and launches interactive Claude. Sessions interrupted during tool use remain unsupported.
+- **New safety limitation:** exactly Codex 0.179.0 is required for experimental goal deferral. Completed answers after failed or interrupted turns can qualify. Wash blocks an initial `!`. It defers goal continuation at fork creation, clears the copied goal only on the verified fork and checks that it's gone before clean shutdown and native `codex resume`. Attachments may survive.
+- Both interactive CLIs receive the correction in process arguments and can act immediately under existing permissions, including automatic approvals. [Interactive delivery through Wash remains unverified](docs/compatibility.md).
+- [Inspect native history without resuming](docs/limitations.md#after-a-stop-or-interruption) if anything is uncertain. Don't resend. Even on cancellation a Codex fork may retain a goal that redirects work.
 
 ### Removed
 

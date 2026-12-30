@@ -47,9 +47,15 @@ The commands use synthetic or sanitized data. Do not access personal sessions, p
 
 ### Native checks
 
-Keep [exact host evidence](compatibility.md) separate from CI. For each affected host use the [documented entry point](../README.md#choose-a-source) in a disposable workspace with a synthetic local provider. Prepare A/B/C and later discussion with a paired tool call and result in B where possible. Keep B and review multiline D. Independently reopen the distinct native fork: check intact A/B, no C or discussion and D once as the next user message. Try a new turn E on ordinary resume. Compare the original, workspace and Git. Record gaps, including startup, account or trust barriers, without bypassing them.
+Keep [exact host evidence](compatibility.md) separate from CI. For each affected host use the [documented entry point](../README.md#choose-a-source) in a real interactive terminal with a disposable workspace and synthetic local provider. Prepare A/B/C and later discussion with a completed tool call and result in B. Keep B, check that C is first omitted and confirm an option-leading multiline Unicode correction D once. Check for exact automatic submission without Enter, a completed reply, then interactive E **in the same session**. Separately check a harmless native approval offer and cancellation without granting access.
 
-Exercise cancellation, stale and unsafe cuts, compaction and interrupted delivery. Check Pi's replacement session, Claude's interactive prompt fidelity and Codex's approvals, limits and routing after resume. Don't infer persistence from a stream event, delivery from process exit or interactive behavior from print mode. Never resubmit to obtain evidence.
+- **Pi:** Check cuts after edits and compaction, intact tool pairs in the restored context, the replacement session, veto and failed switch.
+- **Claude:** Check the final answer fragment, earlier cuts before unfinished tails and interactive prompt fidelity. Sessions interrupted during tool use remain unsupported.
+- **Codex:** Check completed answers after failures or interruptions. Set an active goal after B. Verify deferral at creation, child-only clear, explicit goal absence and clean App Server shutdown before native resume. Check for no work before D and no redirection through E under existing permissions.
+
+Independently reopen the verified fork and original natively. Check intact A/B with the tool pair, no C or discussion, exact D once next and E on the fork. Compare the original (including its goal), workspace and Git. Account for observable secondary provider requests; count turns from history, not requests.
+
+Exercise cancellation, stale and unsafe cuts, compaction and interrupted delivery. Record startup, account, billing or trust barriers without bypassing them. A launch, argument capture, prefilled text, print mode or exit status can't prove interactive delivery. Follow [recovery limits](limitations.md#after-a-stop-or-interruption) if anything is uncertain. Never resubmit to obtain evidence.
 
 ## Final artifact identity capture
 

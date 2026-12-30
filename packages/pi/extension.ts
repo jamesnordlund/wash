@@ -1,4 +1,5 @@
 import {
+  buildSessionProjection,
   SessionManager,
   VERSION,
   type ExtensionAPI,
@@ -9,16 +10,18 @@ import {
 import { realpathSync, statSync, writeSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { legalCuts, textOf } from "../../dist/pi/native-context.js";
+import { legalCuts, observeToolMessage, textOf } from "../../dist/pi/native-context.js";
 import { quote, safeReview, type Review } from "../../dist/review.js";
 import { reviewUI } from "./review-ui.js";
 
 function excerpt(entry: SessionEntry, end = false): string {
+  if (entry.type === "message" && typeof entry.message?.role !== "string")
+    return "message (no text)";
   const item = entry.type === "message" ? entry.message : entry;
   const role = entry.type === "message" ? entry.message.role : entry.type;
   const text = "content" in item ? textOf(item.content) : "summary" in item ? item.summary : "";
   const label = /^[a-zA-Z_]+$/.test(role) ? role : quote(role);
-  if (!text) return label + " (no text)";
+  if (!text || typeof text !== "string") return label + " (no text)";
   const limit = 120;
   const chars = [...(end ? text.slice(-2 * limit) : text.slice(0, 2 * limit))];
   const short = end ? chars.slice(-limit) : chars.slice(0, limit);
@@ -27,11 +30,9 @@ function excerpt(entry: SessionEntry, end = false): string {
 }
 
 function completedTurns(branch: SessionEntry[]): Review["cuts"] {
-  // A summary or edit may itself be inside an unfinished tool batch, not a legal cut.
-  const barrier = branch.findIndex(({ type }) => type === "compaction" || type === "context_edit");
   const cuts = [];
   let user: SessionEntry | undefined;
-  for (const { index, id } of legalCuts(barrier < 0 ? branch : branch.slice(0, barrier))) {
+  for (const { index, id } of legalCuts(branch)) {
     const entry = branch[index]!;
     if (entry.type !== "message") continue;
     if (entry.message.role === "user") {
@@ -116,16 +117,16 @@ function snapshot(ctx: ExtensionContext) {
   return { id, workspace, dir, ...saved, leaf, branch, parentSession: header.parentSession };
 }
 
-// Pi reattaches labels at the tail, reparenting their children, and omits undefined fields.
-function retained(entries: SessionEntry[]) {
-  return JSON.stringify(
-    entries
-      .filter((entry) => entry.type !== "label")
-      .map((entry) => ({
-        ...entry,
-        parentId: null,
-      })),
-  );
+function throughCut(branch: SessionEntry[], cutId: string) {
+  const cut = branch.findIndex(({ id }) => id === cutId);
+  // Pi falls back to the tip for an unknown leaf. Never project a missing cut.
+  if (cut < 0) throw new Error("Missing Pi cut");
+  // Forks move labels to the tail and can redirect a compaction anchor past a label.
+  const ids = branch
+    .slice(0, cut + 1)
+    .filter(({ type }) => type !== "label")
+    .map(({ id }) => id);
+  return { cut, ids, messages: buildSessionProjection(branch, cutId).messages };
 }
 
 function stateOnly(entry: SessionEntry) {
@@ -226,30 +227,31 @@ export default function wash(pi: ExtensionAPI): void {
         );
         if (signal.aborted) return terminalNotice("Review interrupted. No fork or send.");
         if (!choice) return notify(ctx, "Wash cancelled. No fork or send.");
-        const fresh = snapshot(ctx);
         if (
-          !isDeepStrictEqual(source, fresh) ||
-          !completedTurns(fresh.branch).some(({ id }) => id === choice.cutId)
+          !isDeepStrictEqual(source, snapshot(ctx)) ||
+          !cuts.some(({ id }) => id === choice.cutId)
         )
           return notify(ctx, "Pi source changed. No fork or send.");
-        const through = source.branch.findIndex((entry) => entry.id === choice.cutId);
-        const prefix = retained(source.branch.slice(0, through + 1));
+        const prefix = throughCut(source.branch, choice.cutId);
+        const pending = new Map<string, string>();
+        const seenCalls = new Set<string>();
+        if (
+          !prefix.messages.every((message) => observeToolMessage(message, pending, seenCalls)) ||
+          pending.size
+        )
+          return notify(ctx, "Pi cannot restore complete tool pairs at this cut. No fork or send.");
         const directory = `--session-dir '${source.dir.replaceAll("'", "'\\''")}'`;
         const picker = `In the same workspace/profile: pi --resume ${directory}`;
         locator = picker;
-        const checkId = (id: string) => {
+        const checkId = (id: string, expected: string | undefined) => {
           if (!validId(id) || id === source.id || id.endsWith(".jsonl"))
             throw new Error("Invalid fork identity");
-          if (forkId && forkId !== id) {
-            locator = `Reported Pi IDs ${forkId} and ${id} are unverified. ${picker}`;
+          if (expected && expected !== id) {
+            locator = `Reported Pi IDs ${expected} and ${id} are unverified. ${picker}`;
             forkId = undefined;
             throw new Error("Conflicting fork identity");
           }
-        };
-        const identify = (id: string) => {
-          checkId(id);
-          forkId = id;
-          locator = `Recover on this fork in the same workspace/profile: pi --session ${id} ${directory}`;
+          return id;
         };
         switching = (event, current) => {
           try {
@@ -262,7 +264,8 @@ export default function wash(pi: ExtensionAPI): void {
             if (event.targetSessionFile !== undefined) {
               target = savedFile(event.targetSessionFile, source.workspace).file;
               if (target === source.file || dirname(target) !== source.dir) return interrupt();
-              identify(SessionManager.open(target).getSessionId());
+              forkId = checkId(SessionManager.open(target).getSessionId(), forkId);
+              locator = `Recover on this fork in the same workspace/profile: pi --session ${forkId} ${directory}`;
             }
           } catch {
             interrupt();
@@ -280,13 +283,15 @@ export default function wash(pi: ExtensionAPI): void {
           withSession: async (next) => {
             if (entered) return;
             entered = true;
+            // Once Pi supplies a replacement, even reading its identity can fail.
+            const expected = forkId;
+            forkId = undefined;
+            if (expected) locator = `Reported Pi ID ${expected} is unverified. ${picker}`;
             try {
-              const id = next.sessionManager.getSessionId();
-              checkId(id);
-              if (!forkId) locator = `Replacement ID ${id} not verified. ${locator}`;
+              const id = checkId(next.sessionManager.getSessionId(), expected);
+              if (!expected) locator = `Replacement ID ${id} not verified. ${picker}`;
               if (controller.signal.aborted) return notify(next, recovery());
               const fork = snapshot(next);
-              const cut = fork.branch.findIndex((entry) => entry.id === choice.cutId);
               if (
                 fork.id !== id ||
                 fork.workspace !== source.workspace ||
@@ -294,13 +299,19 @@ export default function wash(pi: ExtensionAPI): void {
                 fork.file === source.file ||
                 dirname(fork.file) !== source.dir ||
                 (target && fork.file !== target) ||
-                (fork.parentSession !== undefined && fork.parentSession !== resolve(source.path)) ||
-                cut < 0 ||
-                retained(fork.branch.slice(0, cut + 1)) !== prefix ||
-                !fork.branch.slice(cut + 1).every(stateOnly)
+                (fork.parentSession !== undefined && fork.parentSession !== resolve(source.path))
               )
                 return notify(next, recovery());
-              identify(fork.id);
+              const kept = throughCut(fork.branch, choice.cutId);
+              if (
+                !fork.branch.slice(kept.cut + 1).every(stateOnly) ||
+                !isDeepStrictEqual(kept.ids, prefix.ids) ||
+                // The saved messages omit undefined fields present in the live session.
+                JSON.stringify(kept.messages) !== JSON.stringify(prefix.messages)
+              )
+                return notify(next, recovery());
+              forkId = id;
+              locator = `Session directory: ${quote(source.dir)}.`;
               notify(
                 next,
                 `Pi fork ${forkId}. Sending now. If interrupted, inspect history before recovery. ${locator}`,

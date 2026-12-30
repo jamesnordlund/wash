@@ -67,9 +67,8 @@ it("browses, edits, and requires a fresh key after reviewing every page", async 
   const result = reviewTerminal("codex", review, new AbortController().signal);
   input("p", "\r", "\x1b[20", "0~  --hi\n\n", "x \x1b[201~", "\r", reviewKey);
   expect(output()).toContain("First omitted: user");
-  expect(output()).toContain("Codex runs immediately, before resume.");
-  expect(output()).toContain("Wash refuses approval requests");
   expect(output()).toContain("Fork and send");
+  const confirmed = output();
   input("e", "\x15", "new", "\r", "x".repeat(2200), reviewKey);
   const pages = () => output().split("Fork and send").length;
   expect(pages()).toBe(2);
@@ -78,10 +77,30 @@ it("browses, edits, and requires a fresh key after reviewing every page", async 
   for (let i = 0; i < 10 && pages() === 2; i++) input("n");
   expect(pages()).toBe(3);
   input(confirmKey);
+  expect(confirmed).toContain("process arguments");
+  expect(confirmed).toContain("attachments may survive");
+  expect(confirmed).toContain("removes the copied goal only on the fork");
+  expect(confirmed).toContain("submit immediately");
+  expect(confirmed).toContain("native permissions");
+  expect(confirmed).toContain("automatic approvals");
+  expect(confirmed).not.toContain("Wash refuses");
   expect(await result).toEqual({ cutId: "A", correction: "new\n" + "x".repeat(2200) });
   expect(process.stdin.setRawMode).toHaveBeenLastCalledWith(false);
   expect(process.stdin.pause).toHaveBeenCalled();
 });
+
+it.each(["/compact", " !cmd", "\n!cmd", "later!", "--flag\n@x λ"])(
+  "blocks only first-character Codex shell escapes, then permits %j unchanged",
+  async (correction) => {
+    const result = reviewTerminal("codex", review, new AbortController().signal);
+    input("\r", "!cmd", reviewKey);
+    const blocked = output();
+    input("\x15", correction, reviewKey, confirmKey, "\x03");
+    expect(blocked).not.toContain("Fork and send");
+    expect(blocked).toContain("shell");
+    expect(await result).toEqual({ cutId: "B", correction });
+  },
+);
 
 it.each(["/compact", " \n !echo", "anything@file"])(
   "blocks Claude syntax %s before confirmation",
