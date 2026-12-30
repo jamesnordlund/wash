@@ -48,15 +48,13 @@ function cutsFor(rows: SessionMessage[], sessionId: string): Review["cuts"] {
   const responses = new Set<string>();
   const calls = new Set<string>();
   const pending = new Set<string>();
-  const cuts: { id: string; retained: string; omitted: string | null }[] = [];
+  const cuts: Review["cuts"][number][] = [];
+  let blocked = false;
   let prompt: string | undefined;
   let response: string | undefined;
   let answer = "";
   let reason: unknown;
   for (const [i, row] of rows.entries()) {
-    // System rows can mark compaction without a payload. The visible chain
-    // then does not necessarily describe the prefix forkSession would copy.
-    check(row.type === "user" || row.type === "assistant");
     check(
       row.session_id === sessionId &&
         row.parent_agent_id === null &&
@@ -64,11 +62,24 @@ function cutsFor(rows: SessionMessage[], sessionId: string): Review["cuts"] {
     );
     check(uuid.test(row.uuid) && !rowIds.has(row.uuid));
     rowIds.add(row.uuid);
+    const previous = cuts.at(-1);
+    if (row.type === "system") {
+      // Historical notices and compaction can be indistinguishable. Validate
+      // the remaining rows, but never offer a prefix containing this one.
+      check(previous && !pending.size);
+      if (previous.omitted === null) previous.omitted = "system message";
+      blocked = true;
+      continue;
+    }
+    check(row.type === "user" || row.type === "assistant");
     const msg = message(row.message);
     check(msg.role === row.type);
     const content =
       typeof msg.content === "string" ? [{ type: "text", text: msg.content }] : msg.content;
-    check(Array.isArray(content) && content.length);
+    const stopped =
+      row.type === "assistant" &&
+      (msg.stop_reason === "stop_sequence" || msg.stop_reason === "refusal");
+    check(Array.isArray(content) && (content.length || stopped));
     const results = row.type === "user" && pending.size > 0;
     if (row.type === "assistant" && !response) {
       check(
@@ -80,6 +91,7 @@ function cutsFor(rows: SessionMessage[], sessionId: string): Review["cuts"] {
       reason = undefined;
     }
     let text = "";
+    let nonText = false;
     for (const raw of content) {
       const block = message(raw);
       if (results) {
@@ -91,6 +103,9 @@ function cutsFor(rows: SessionMessage[], sessionId: string): Review["cuts"] {
       } else if (block.type === "text") {
         check(typeof block.text === "string");
         text += block.text;
+      } else if (block.type === "image" || block.type === "document") {
+        nonText = true;
+        blocked = true;
       } else if (row.type === "assistant" && block.type === "tool_use") {
         check(typeof block.id === "string" && block.id && !calls.has(block.id));
         calls.add(block.id);
@@ -104,10 +119,14 @@ function cutsFor(rows: SessionMessage[], sessionId: string): Review["cuts"] {
     }
     if (row.type === "user") {
       if (results) continue;
-      check(prompt === undefined && text.trim());
-      prompt = "user " + excerpt(text);
-      const previous = cuts.at(-1);
-      if (previous) previous.omitted = prompt;
+      if (prompt && content.length === 1 && text === "[Request interrupted by user]") {
+        blocked = true;
+        prompt = undefined;
+        continue;
+      }
+      check(prompt === undefined && (text.trim() || nonText));
+      prompt = text.trim() ? "user " + excerpt(text) : "user (non-text content)";
+      if (previous?.omitted === null) previous.omitted = prompt;
       continue;
     }
     check(prompt && response === msg.id);
@@ -124,12 +143,28 @@ function cutsFor(rows: SessionMessage[], sessionId: string): Review["cuts"] {
       check(reason === "tool_use");
       continue;
     }
-    check(reason === "end_turn" && answer.trim());
-    cuts.push({
-      id: row.uuid,
-      retained: prompt + "; assistant " + excerpt(answer, true),
-      omitted: null,
-    });
+    check(reason === "end_turn" || stopped);
+    if (stopped || !answer.trim()) blocked = true;
+    // A failed fallback can end the refused turn without a second user row.
+    // Keep its prompt for validation, not for selection.
+    const fallback = rows[i + 2];
+    if (
+      reason === "refusal" &&
+      next?.type === "system" &&
+      next.message === undefined &&
+      i + 3 === rows.length &&
+      fallback?.type === "assistant" &&
+      message(fallback.message).stop_reason === "stop_sequence"
+    ) {
+      continue;
+    }
+    if (!blocked) {
+      cuts.push({
+        id: row.uuid,
+        retained: prompt + "; assistant " + excerpt(answer, true),
+        omitted: null,
+      });
+    }
     prompt = undefined;
   }
   check(cuts.length && !pending.size && !prompt);

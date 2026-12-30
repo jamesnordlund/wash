@@ -80,7 +80,7 @@ function checkLimits(result: Fields) {
   );
 }
 
-function excerpt(item: Fields, end = false): string {
+function excerpt(item: Fields, part: "start" | "end" | "stopped" = "start"): string {
   let text = item.text;
   if (item.type === "userMessage") {
     check(Array.isArray(item.content));
@@ -93,24 +93,25 @@ function excerpt(item: Fields, end = false): string {
       })
       .join(" ");
   }
-  check(typeof text === "string" && text.trim());
+  check(typeof text === "string" && (part === "stopped" || text.trim()));
   const chars = Array.from(text);
   if (chars.length <= 160) return quote(text);
-  return end ? "…" + quote(chars.slice(-160).join("")) : quote(chars.slice(0, 160).join("")) + "…";
+  return part === "end"
+    ? "…" + quote(chars.slice(-160).join(""))
+    : quote(chars.slice(0, 160).join("")) + "…";
 }
 
 function cutsFor(turns: Fields[]): Review["cuts"] {
   const ids = new Set<string>();
   const itemIds = new Set<string>();
-  const cuts = [];
-  for (const [index, turn] of turns.entries()) {
+  const cuts: Review["cuts"][number][] = [];
+  let blocked = false;
+  for (const turn of turns) {
     check(typeof turn.id === "string" && turn.id && !ids.has(turn.id));
     ids.add(turn.id);
-    check(
-      turn.status === "completed" &&
-        !turn.error &&
-        (turn.itemsView === undefined || turn.itemsView === "full"),
-    );
+    const stopped = turn.status === "interrupted" || turn.status === "failed";
+    check(stopped || (turn.status === "completed" && !turn.error));
+    check(turn.itemsView === undefined || turn.itemsView === "full");
     check(Array.isArray(turn.items));
     const items = turn.items.map(fields);
     for (const item of items) {
@@ -146,6 +147,18 @@ function cutsFor(turns: Fields[]): Review["cuts"] {
         check(item.status === undefined);
       }
     }
+    const previous = cuts.at(-1);
+    if (previous?.omitted === null) {
+      const first = items[0];
+      if (!first) previous.omitted = turn.status + " turn (no items)";
+      else if (first.type === "userMessage")
+        previous.omitted = "user " + excerpt(first, stopped ? "stopped" : "start");
+      else previous.omitted = "item " + quote(String(first.type));
+    }
+    if (stopped) {
+      blocked = true;
+      continue;
+    }
     // Standalone compaction is part of the history, not an answer to cut at.
     if (items.length === 1 && items[0]?.type === "contextCompaction") continue;
     const user = items.filter((item) => item.type === "userMessage").at(-1);
@@ -156,21 +169,8 @@ function cutsFor(turns: Fields[]): Review["cuts"] {
         answer.phase !== "commentary" &&
         items.indexOf(user) < items.indexOf(answer),
     );
-    const next = turns[index + 1];
-    let omitted: string | null = null;
-    if (next) {
-      check(Array.isArray(next.items));
-      const first = fields(next.items[0]);
-      omitted =
-        first.type === "userMessage"
-          ? "user " + excerpt(first)
-          : "item " + quote(String(first.type));
-    }
-    cuts.push({
-      id: turn.id,
-      retained: "user " + excerpt(user) + "; assistant " + excerpt(answer, true),
-      omitted,
-    });
+    const retained = "user " + excerpt(user) + "; assistant " + excerpt(answer, "end");
+    if (!blocked) cuts.push({ id: turn.id, retained, omitted: null });
   }
   return cuts;
 }

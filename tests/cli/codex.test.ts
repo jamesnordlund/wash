@@ -206,6 +206,63 @@ it.each([
   expect(output).toMatch(/Exact correction observed in userMessage.*reply: completed/s);
 });
 
+const failed = { ...turn("C"), status: "failed", error: { message: "private" } };
+it.each([
+  ["interrupted", { ...turn("C"), status: "interrupted", items: [user("C")] }, 'user "C"'],
+  ["failed", { ...failed, items: [user("C")] }, 'user "C"'],
+  ["empty", { ...failed, items: [] }, "failed turn (no items)"],
+  ["no input text", { ...failed, items: [{ ...user("C"), content: [] }] }, 'user ""'],
+  ["answer before failure", failed, 'user "ask C"'],
+] as const)("keeps A/B before %s C and names the first omission", async (_name, last, omitted) => {
+  page = (cursor) =>
+    cursor
+      ? { data: [last], nextCursor: null }
+      : { data: [turn("A"), turn("B")], nextCursor: "more" };
+  await run();
+  expect(reviewTerminal).toHaveBeenCalledOnce();
+  const { cuts } = vi.mocked(reviewTerminal).mock.calls[0]![1];
+  expect(cuts.map(({ id }) => id)).toEqual(["A", "B"]);
+  expect(cuts[1]?.omitted).toBe(omitted);
+  expect(calls("thread/fork")[0]?.params?.lastTurnId).toBe("B");
+  expect(calls("turn/start")).toHaveLength(1);
+  expect(output).not.toContain("private");
+});
+
+it("never selects a later answer across a failed turn", async () => {
+  page = () => ({ data: [turn("B"), failed, turn("later")], nextCursor: null });
+  vi.mocked(reviewTerminal).mockResolvedValue({ cutId: "later", correction });
+  await run();
+  expect(reviewTerminal).toHaveBeenCalledOnce();
+  expect(vi.mocked(reviewTerminal).mock.calls[0]![1].cuts.map(({ id }) => id)).toEqual(["B"]);
+  expect(calls("thread/fork")).toHaveLength(0);
+});
+
+it("revalidates omitted errors without displaying them", async () => {
+  let reads = 0;
+  page = () => ({
+    data: [turn("B"), { ...failed, error: { message: "private" + ++reads } }],
+    nextCursor: null,
+  });
+  await run();
+  expect(reads).toBe(2);
+  expect(calls("thread/fork")).toHaveLength(0);
+  expect(output).not.toContain("private");
+});
+
+it.each([
+  { id: "B" },
+  { itemsView: "summary" },
+  { items: [user("ask B")] },
+  { items: [{ type: "fileChange", id: "open", status: "inProgress" }] },
+  { status: "completed" },
+  { status: "inProgress" },
+])("still rejects unsafe omitted turns %j", async (change) => {
+  page = () => ({ data: [turn("B"), { ...failed, ...change }], nextCursor: null });
+  await run();
+  expect(reviewTerminal).not.toHaveBeenCalled();
+  expect(calls("thread/fork")).toHaveLength(0);
+});
+
 it("offers answers around standalone compaction and shows it as the first omitted item", async () => {
   page = () => ({ data: [turn("A"), turn("B"), compact, turn("C")], nextCursor: null });
   await run();

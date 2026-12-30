@@ -6,7 +6,7 @@ Wash offers completed answers, not arbitrary messages. The selected answer stays
 
 Check the source and cut on the [review screen](../README.md). Each logical correction line appears as a JSON string: `""` is an empty line and a trailing ↩ outside the text marks a display wrap, not a newline. Quotes and display escapes aren't added to your prompt. Use plain text with LF line breaks; tabs, controls and some invisible characters can block review. Paste only in the editor. Resizing or ambiguous input can cancel the review.
 
-Wash checks the selected history again before forking. It can refuse a changed or ambiguous source, incomplete turn, open tool call or unsupported history rather than guess. Keep the source idle until the operation finishes. Wash neither generates a summary nor makes an extra model call to choose a cut or write a correction.
+Wash rechecks the source and cut before forking. For Claude and Codex it compares the full history returned by the host, including everything after the cut. Even a change to an omitted turn stops the fork. Incomplete turns, open tool calls or ambiguous history can still block review. Keep the source idle: the check and fork are separate operations. Wash neither generates a summary nor makes an extra model call to choose a cut or write a correction.
 
 ## After a stop or interruption
 

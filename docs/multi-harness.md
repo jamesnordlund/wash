@@ -18,7 +18,7 @@ On a successful switch, Wash checks the replacement and retained history, then s
 
 ## Codex: the first turn runs inside Wash
 
-Wash starts `codex app-server` over private standard streams. It reads the saved thread without resuming it and follows every page of turns. It requires completed turns and closed tools. A standalone compaction is history, not a selectable answer. Thread attachments, workspace settings and permissions newer than the cut may apply.
+Wash starts `codex app-server` over private standard streams. It reads the saved thread without resuming it and follows every page of turns. If turn C was interrupted or failed, completed answers in A and B can still be selected, but C and every later turn are off limits. Partial history, a turn still in progress or an open tool call can block the whole review. A standalone compaction is history, not a selectable answer. Thread attachments, workspace settings and permissions newer than the cut may apply.
 
 Wash requests a persistent fork and changes only the approval reviewer to `user`, even if the parent used `auto_review`. It checks the returned identity, directory, idle state, routing, sandbox and approval policy **before** starting the correction. It accepts recognized `readOnly` or `workspaceWrite` limits and `untrusted`, `on-request`, `never` or recognized granular policies. It stops on missing, unsafe or unexpected limits rather than overriding them. The native summary cannot establish identical parent permissions.
 

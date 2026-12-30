@@ -99,7 +99,87 @@ it("selects only final fragments, rereads and hands the fork literal argv once",
   expect(output).not.toContain(correction);
 });
 
+const system = { ...row(10, "system", undefined), message: undefined };
+const prompt = row(9, "user", "C");
+const reply = row(12, "assistant", text("later answer"), "C", "end_turn");
+const image = {
+  type: "image",
+  source: { type: "base64", media_type: "image/png", data: "private" },
+};
+const error = row(12, "assistant", text("private error"), "C", "stop_sequence");
+const refusal = row(10, "assistant", [], "C", "refusal");
+const beforeFallback = [prompt, refusal, { ...system, uuid: id(11) }];
+const fallback = row(12, "assistant", text("private error"), "fallback", "stop_sequence");
+
 it.each([
+  ["opaque system notice", [system, prompt, reply], "system message"],
+  ["interrupt", [prompt, row(10, "user", text("[Request interrupted by user]"))], 'user "C"'],
+  ["stop sequence", [prompt, error], 'user "C"'],
+  ["API error", [prompt, system, { ...system, uuid: id(11) }, error], 'user "C"'],
+  ["refusal", [prompt, refusal], 'user "C"'],
+  ["refusal with failed fallback", [...beforeFallback, fallback], 'user "C"'],
+  ["image input", [row(9, "user", [image]), reply], "user (non-text content)"],
+  ["image answer", [prompt, row(10, "assistant", [image], "C", "end_turn")], 'user "C"'],
+] as const)("keeps only earlier answers before %s", async (_name, tail, omitted) => {
+  api.getSessionMessages.mockResolvedValue([...history, ...tail]);
+  vi.mocked(reviewTerminal).mockResolvedValue({ ...choice, cutId: id(8) });
+  await run();
+  expect(reviewTerminal).toHaveBeenCalledOnce();
+  const { cuts } = vi.mocked(reviewTerminal).mock.calls[0]![1];
+  expect(cuts.map((cut) => cut.id)).toEqual([id(6), id(8)]);
+  expect(cuts[1]?.omitted).toBe(omitted);
+  expect(api.forkSession).toHaveBeenCalledExactlyOnceWith(session, { dir, upToMessageId: id(8) });
+  expect(output).not.toContain("private");
+});
+
+it("does not cut before an unsupported final fragment of the same answer", async () => {
+  api.getSessionMessages.mockResolvedValue([
+    ...history,
+    row(9, "assistant", [image], "later", "end_turn"),
+  ]);
+  vi.mocked(reviewTerminal).mockResolvedValue({ ...choice, cutId: id(8) });
+  await run();
+  expect(vi.mocked(reviewTerminal).mock.calls[0]![1].cuts.map((cut) => cut.id)).toEqual([id(6)]);
+  expect(api.forkSession).not.toHaveBeenCalled();
+});
+
+it("revalidates even undisplayed contents after a system barrier", async () => {
+  const changed = structuredClone(reply);
+  api.getSessionMessages.mockResolvedValue([...history, system, prompt, changed]);
+  vi.mocked(reviewTerminal).mockImplementation(async () => {
+    changed.message.content = "changed";
+    return choice;
+  });
+  await run();
+  expect(api.getSessionMessages).toHaveBeenCalledTimes(2);
+  expect(api.forkSession).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["compacted view", [system, ...history]],
+  ["partial after notice", [...history, system, prompt]],
+  ["unanswered image", [...history, row(9, "user", [image])]],
+  ["unproved interruption", [...history, prompt, row(10, "user", "more input")]],
+  ["unfinished answer", [...history, prompt, row(10, "assistant", [image], "C")]],
+  [
+    "unfinished fallback",
+    [...history, ...beforeFallback, row(12, "assistant", text("x"), "fallback")],
+  ],
+  ["reused response after refusal", [...history, ...beforeFallback, error]],
+  [
+    "split tool",
+    [
+      ...history,
+      prompt,
+      row(13, "assistant", [{ type: "tool_use", id: "t" }], "tool", "tool_use"),
+      system,
+      row(14, "user", [{ type: "tool_result", tool_use_id: "t" }]),
+      reply,
+    ],
+  ],
+  ["repeated UUID after notice", [...history, system, prompt, { ...reply, uuid: id(6) }]],
+  ["unknown ancestry", [...history, system, prompt, { ...reply, parent_tool_use_id: "x" }]],
+  ["split fragment", [...history, system, row(11, "assistant", text("x"), "later", "end_turn")]],
   ["open tool", history.slice(0, 3)],
   ["missing result", history.filter(({ uuid }) => uuid !== id(4))],
   ["partial", history.slice(0, 7)],
