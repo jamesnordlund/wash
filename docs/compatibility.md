@@ -13,7 +13,7 @@ In the original checks, the source contained A, B (including a tool interaction)
 Separate terminal (PTY) checks stopped the source at C:
 
 - **Codex:** With C interrupted or failed, Wash offered A and B. In both cases a fresh App Server read found A/B with B's tool interaction, then exact D once, without C.
-- **Claude:** The native print CLI generated four cases: interrupted C, HTTP 400, `stop_sequence`, and refusal → opaque system row → failed fallback. Each review offered only A and B. The SDK reopened each fork with just A/B. A stand-in executable captured `--resume ID -- D` once as separate literal arguments. These checks did not test interactive delivery. Image-block eligibility has unit tests only: the print-mode `@file` check showed filename text in SDK history, not an image block.
+- **Claude:** The native print CLI generated four cases: C interrupted by SIGINT outside tool use, HTTP 400, `stop_sequence`, and refusal → opaque system row → failed fallback. Each review offered only A and B. The SDK reopened each fork with just A/B. A stand-in executable captured `--resume ID -- D` once as separate literal arguments. These checks did not test interactive delivery. Image-block eligibility has unit tests only: the print-mode `@file` check showed filename text in SDK history, not an image block.
 
 ## Keep evidence separate
 

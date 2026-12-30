@@ -4,7 +4,9 @@ Use the [terminal workflow](../README.md#claude-code-21358), not a Claude skill.
 
 ## Why a source may be refused
 
-Wash checks the saved working directory and reads the main conversation through the local Agent SDK, including system rows. It groups fragments of one answer and matches tool calls to results. Only the last row of a completed `end_turn` is eligible. Earlier answers can remain available before a system row, a recorded interruption, a `stop_sequence` or refusal, or a turn with image or document blocks. Wash won't offer cuts that include or cross any of these. Ambiguous ancestry, missing tool results or an unfinished turn can still block the entire review.
+Wash checks the saved working directory and reads the main conversation through the local Agent SDK, including system rows. It groups fragments of one answer and matches tool calls to results. Only the last row of a completed `end_turn` is eligible. Earlier answers can remain available before a system row, a recorded interruption outside tool use, a `stop_sequence` or refusal, or a turn with image or document blocks. Wash won't offer cuts that include or cross any of these. Ambiguous ancestry, missing tool results or an unfinished turn can still block the entire review.
+
+Wash 0.3.0 doesn't support recovery of Claude sessions interrupted during tool use.
 
 Even an informational system row can limit selection. In SDK history, compaction and API errors both produced system rows with `message: undefined`. That shape doesn't reliably identify duration notices. The checks didn't establish how often they appear in interactive sessions. Wash doesn't guess: after compaction, visible messages may differ from what the SDK would restore.
 
