@@ -350,6 +350,35 @@ it("shows escaped progress, refuses requests immediately, and waits for the matc
   expect(output).toContain("reply: interrupted");
 });
 
+it("skips blank live agent text and still refuses approval and reports completion", async () => {
+  onStart = () =>
+    setImmediate(() => {
+      event("item/completed", { item: answer(" \t\n ") });
+      event("item/commandExecution/requestApproval", {}, 11);
+      finish("completed");
+    });
+  await run();
+  expect(output).not.toContain("Agent:");
+  expect(frames).toContainEqual({ id: 11, result: { decision: "cancel" } });
+  expect(output).toContain("Refused command approval");
+  expect(output).toContain("reply: completed");
+});
+
+it.each([
+  { type: "webSearch", query: "private query" },
+  { type: "imageView", path: "/private/image" },
+])("shows only the lifecycle of $type without a status", async (item) => {
+  onStart = () => {
+    event("item/started", { item });
+    event("item/completed", { item });
+    finish("completed");
+  };
+  await run();
+  expect(output).toContain(`Tool: ${item.type} started\n`);
+  expect(output).toContain(`Tool: ${item.type} completed\n`);
+  expect(output).not.toContain("private");
+});
+
 it("does not infer input from completion or foreign turns", async () => {
   streamInput = false;
   onStart = () =>

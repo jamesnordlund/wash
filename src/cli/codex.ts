@@ -364,8 +364,12 @@ export async function washCodex(threadId: string, dir: string, signal: AbortSign
         const part = fields(item.content[0]);
         if (part.type === "text" && part.text === correction) observed = true;
       }
-    } else if (item.type === "agentMessage" && item.text && method === "item/completed") {
+    } else if (item.type === "agentMessage" && method === "item/completed") {
+      if (typeof item.text !== "string" || !item.text.trim()) return;
       process.stderr.write("Agent: " + excerpt(item) + "\n");
+    } else if (item.type === "webSearch" || item.type === "imageView") {
+      const status = method === "item/started" ? "started" : "completed";
+      process.stderr.write("Tool: " + item.type + " " + status + "\n");
     } else if (typeof item.type === "string" && tools.includes(item.type)) {
       const status =
         method === "item/started" ? "started" : quote(String(item.status).slice(0, 32));
