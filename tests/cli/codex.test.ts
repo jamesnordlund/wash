@@ -157,25 +157,40 @@ it("refuses implicit or relative Codex lookup before launch", async () => {
 });
 
 it.each([
+  "wash/0.179.0",
+  "wash/0.179.1 (synthetic) tag=wash/0.180.0 wash/0.180.0/docs",
+  "wash/0.179.10",
+])("reviews with Codex user agent %j", async (userAgent) => {
+  replies.initialize = () => ({ userAgent });
+  await run();
+  expect(reviewTerminal).toHaveBeenCalledOnce();
+  expect(spawn).toHaveBeenCalledTimes(2);
+});
+
+it.each([
   undefined,
   null,
   179,
+  ["wash/0.179.0"],
   "",
   "codex/0.179.0",
-  "wash/0.3.0",
-  "wash/0.178.0",
+  "wash/0.3.1",
+  "wash/0.178.9",
   "wash/0.180.0",
   "wash/0.179.00",
-  "wash/0.179.0-rc",
+  "wash/0.179.1-rc.1",
+  "wash/0.179.1+build",
   " wash/0.179.0",
-])("requires the new exact server safety pin before browsing: %j", async (userAgent) => {
+  "wash/0.179.0 wash/0.179.0",
+  "wash/0.179.0 (synthetic)\twash/0.180.0 more",
+  "wash/0.179.1 wash/0.179.1-rc.1",
+])("refuses Codex user agent %j before browsing", async (userAgent) => {
   replies.initialize = () => ({ userAgent });
   await run();
   expect(frames.map((f) => f.method)).toEqual(["initialize"]);
   expect(reviewTerminal).not.toHaveBeenCalled();
-  expect(output).toMatch(
-    /new safety limitation.*exactly Codex 0\.179\.0.*experimental goal deferral/i,
-  );
+  expect(spawn).toHaveBeenCalledOnce();
+  expect(output).toContain("Codex >=0.179.0 <0.180.0 for experimental goal deferral");
   expect(output).not.toMatch(/child unknown|codex (?:--no-daemon )?resume/);
 });
 
@@ -216,7 +231,7 @@ it.each([true, false])("defers and clears before launch (goal: %s)", async (acti
     stdio: ["pipe", "pipe", "ignore"],
   });
   expect(calls("initialize")[0]?.params).toEqual({
-    clientInfo: { name: "wash", version: "0.3.0" },
+    clientInfo: { name: "wash", version: "0.3.1" },
     capabilities: { experimentalApi: true },
   });
   expect(frames.map((f) => f.method)).toEqual([

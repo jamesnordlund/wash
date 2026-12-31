@@ -1,10 +1,14 @@
 # Compatibility and evidence
 
-The root and Pi packages form one unreleased `0.3.0` candidate. Build from the same checkout. The Pi extension requires Pi 1.10.0. The Codex command now requires exactly Codex 0.179.0 for [goal deferral](multi-harness.md#codex-native-resume). The Claude version below is a target, not an executable version check.
+The root package, Pi extension and Wash's Codex `clientInfo` share the unreleased version `0.3.1`. Build from the same checkout.
+
+Wash accepts stable Pi `>=1.10.0 <2.0.0` and Codex `>=0.179.0 <0.180.0` (limited by [experimental goal deferral](multi-harness.md#codex-native-resume)). Both require three decimal components without leading zeros or suffixes. These ranges describe version checks, not native test coverage. The Claude version below is a target, not an executable version check.
 
 ## What was exercised
 
-These were isolated macOS arm64 checks with synthetic sessions, not verification of final candidate bytes or other platforms and accounts. The scenario keeps A/B (including a tool pair in B), drops C and later discussion, submits multiline D, then continues with E.
+For `0.3.1`, synthetic tests passed with mocked versions including Pi 1.11.0 and Codex 0.179.10. An isolated Pi 1.11.0 SDK/TUI smoke passed on macOS arm64 (Node 24.11.1, npm 10.9.8). It verified the saved cut and correction, not interactive delivery.
+
+The earlier checks below used synthetic sessions on macOS arm64 in isolation. They didn't verify final candidate bytes or other platforms and accounts. The scenario keeps A/B (including a tool pair in B), drops C and later discussion, submits multiline D, then continues with E.
 
 - **Pi 1.10.0 (Node 24.11.1):** In a real terminal via Pi's public `main()`, `/wash` kept B after an edit and compaction. D arrived automatically once and E completed in the same session. Independent reopen confirmed the retained non-label IDs and context, paired tools in B, no C or discussion, exact D and completed E. The source and workspace were unchanged. This preceded a recovery fix. Subsequent smoke and storage checks used real Pi storage but simulated UI and callbacks. A conflicting replacement header yielded picker guidance and no send.
 - **Codex 0.179.0 (Node 24.11.1):** In one local loopback run, Wash showed the correct B/C boundary and exact D. After one raw Ctrl-F byte, Codex with `--no-daemon` automatically submitted multiline Unicode D once, preserving the leading dash, whitespace and final newline. D and interactive E completed in the same terminal. Independent native readback confirmed a distinct, goal-free fork with the correct parent and workspace and only A/B/D/E. B's image call and result reached the provider. No inherited objective appeared through E. The source, its active post-cut goal and the non-Git workspace were unchanged. One unexplained provider request between D and E included a D marker, not the exact user input or another turn. This run didn't test approvals or GUI shortcuts.

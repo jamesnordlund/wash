@@ -1,6 +1,6 @@
 {
   "name": "wash-session",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Fork and correct a conversation in Pi, Claude Code or Codex.",
   "keywords": [

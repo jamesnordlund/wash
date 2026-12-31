@@ -1,6 +1,6 @@
 # Hardening and manual release workflow
 
-Wash runs from a trusted checkout, not an npm release. The root and Pi packages share one unreleased `0.3.0` identity. Bind source, final files, host profiles and results to one immutable candidate. Only the requester can approve readiness after manual review; no command, generated file or hosted result does that.
+Wash runs from a trusted checkout, not an npm release. The root and Pi packages share one unreleased `0.3.1` identity. Bind source, final files, host profiles and results to one immutable candidate. Only the requester can approve readiness after manual review; no command, generated file or hosted result does that.
 
 ## Every change
 
@@ -41,7 +41,7 @@ npm audit --audit-level=high
 npm audit --omit=dev --audit-level=high
 ```
 
-Record one result per invocation: command, start/end time, harness timeout, exit status or signal, OS, Node, npm `10.9.8`, and applicable host version. Run the Pi command on macOS/Node 24 with the isolated peer above. The portable smoke checks the build and offline Claude and Codex refusals. If an exact host, registry result, or required tool is unavailable, record `unavailable` or `blocked`, not a pass.
+Record one result per invocation: command, start/end time, harness timeout, exit status or signal, OS, Node, npm `10.9.8`, and applicable host version. Run the Pi command on macOS/Node 24 with CI's fixed Pi 1.10.0 sample. The smoke accepts stable SDK and TUI versions `>=1.10.0 <2.0.0` independently, checks the loaded SDK version against the installed one and reports it on success. The portable smoke checks the build and offline Claude and Codex refusals. If an exact host, registry result, or required tool is unavailable, record `unavailable` or `blocked`, not a pass.
 
 The commands use synthetic or sanitized data. Do not access personal sessions, private transcripts, personal install destinations, credentials, authenticated providers, or paid/external model evaluation. Do not execute mutable script content from `/tmp`, `/private/tmp`, or another untracked writable location. Reviewed committed tests may create controlled scratch directories internally.
 
@@ -59,7 +59,7 @@ Exercise cancellation, stale and unsafe cuts, compaction and interrupted deliver
 
 ## Final artifact identity capture
 
-After the last build, confirm the smokes exercised the final bytes. Check the clean candidate SHA, matching root/lock/Pi versions, exact dependency and peer pins, and all runtime files: the checkout's package metadata and lock, `packages/pi/` and emitted `dist/`. Verify the [shipping inventory](../scripts/smoke-build-isolation.mjs) and imports exclude offline analysis, evaluation, suggestions and legacy session writers. Don't include `build/evaluation/` as a runtime dependency.
+After the last build, confirm the smokes exercised the final bytes. Check the clean candidate SHA, matching Wash versions in the root package, lockfile, Pi package and Codex `clientInfo`, exact dependency pins, `^1.10.0` for both Pi peers, and all runtime files: the checkout's package metadata and lock, `packages/pi/` and emitted `dist/`. Verify the [shipping inventory](../scripts/smoke-build-isolation.mjs) and imports exclude offline analysis, evaluation, suggestions and legacy session writers. Don't include `build/evaluation/` as a runtime dependency.
 
 Use reviewed standard filesystem and SHA-256 tools. Reject unexpected files, symlinks and non-regular entries; enumerate every distributed regular file recursively, sort repository-relative paths and record a digest per file, command text and tool version. Don't add generated manifests or a repository helper. A rebuild invalidates affected smoke, inventory and digest results.
 

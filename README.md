@@ -6,7 +6,7 @@ Wash forks a saved conversation at the last answer you want to keep. You choose 
 
 ## Build first
 
-Build the experimental `0.3.0` candidate from source. Use a trusted checkout, a current Node.js 22 or 24 and npm 10.9.8. Pi 1.10.0 requires Node 22.19 or newer. In a POSIX shell:
+Build the experimental `0.3.1` candidate from source. Use a trusted checkout, a current Node.js 22 or 24 and npm 10.9.8. Pi 1.10.0 requires Node 22.19 or newer. In a POSIX shell:
 
 ```sh
 cd /absolute/path/to/Wash
@@ -24,7 +24,9 @@ Keep the checkout and its build together; Pi also imports files from `dist/`. Re
 
 ## Choose a source
 
-### Pi 1.10.0
+Wash accepts stable Pi and Codex releases in the ranges below. Earlier [native checks](docs/compatibility.md#what-was-exercised) covered Pi 1.10.0 and Codex 0.179.0.
+
+### Pi `>=1.10.0 <2.0.0`
 
 ```sh
 pi -e "$WASH/packages/pi/extension.ts"
@@ -44,9 +46,9 @@ node "$WASH/dist/cli/bin.js" claude "$SESSION_UUID"
 
 The Agent SDK 0.3.358 forks locally. Wash launches interactive Claude with your existing environment. Claude can expand shortcuts, so Wash rejects `@` anywhere and `/` or `!` as the first nonspace character. Watch for startup prompts. Account selection, subscription use and billing are unverified. [Claude limits](docs/claude-code.md)
 
-### Codex 0.179.0
+### Codex `>=0.179.0 <0.180.0`
 
-**New safety limitation:** Wash requires exactly Codex 0.179.0 for experimental goal deferral. This is not a minimum, a previous pin or the Wash client version.
+Wash stays on the 0.179 line because the API for deferring goal continuation is experimental.
 
 In the source thread (picker: `codex resume`), open `/status` and find the **Session** tab or section. Copy its [Session](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/tui/src/status/card.rs#L881-L887) ID, not **Forked from**. Exit to the shell and set `THREAD_UUID` to that full lowercase UUID.
 

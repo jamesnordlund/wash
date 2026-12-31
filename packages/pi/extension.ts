@@ -190,7 +190,8 @@ export default function wash(pi: ExtensionAPI): void {
     description: "Fork through a completed answer and send a reviewed correction",
     handler: async (args, ctx) => {
       if (args.trim()) return notify(ctx, "Usage: /wash");
-      if (VERSION !== "1.10.0") return notify(ctx, "Wash requires interactive Pi 1.10.0.");
+      if (typeof VERSION !== "string" || !/^1\.[1-9]\d+\.(?:0|[1-9]\d*)$/u.test(VERSION))
+        return notify(ctx, "Wash requires interactive Pi >=1.10.0 <2.0.0.");
       if (running) return notify(ctx, "Wash is already in progress.");
       const controller = new AbortController();
       running = controller;

@@ -4,7 +4,7 @@ Start with the [build and launch instructions](../README.md). Keep the native so
 
 ## Pi: the active branch
 
-In ordinary interactive Pi 1.10.0, `/wash` uses the current saved branch, not its siblings. If you know the ID, you can open it directly from the saved workspace. For a custom session directory:
+In ordinary interactive Pi, `/wash` accepts stable versions `>=1.10.0 <2.0.0` and uses the current saved branch, not its siblings. If you know the ID, you can open it directly from the saved workspace. For a custom session directory:
 
 ```sh
 pi -e "$WASH/packages/pi/extension.ts" --session "$SOURCE_ID" --session-dir "$DIR"
@@ -20,7 +20,7 @@ Stay in that session. The **Correction observed once** notice appears as a warni
 
 ## Codex: native resume
 
-Wash starts `codex app-server` over private standard streams. **New safety limitation:** Wash requires exactly Codex 0.179.0 for experimental goal deferral. Before browsing, Wash checks for the exact leading token `wash/0.179.0` in the server's reported user agent. That's the server release, not a minimum, an earlier pin or Wash's client version (`0.3.0`).
+Wash starts `codex app-server` over private standard streams. Because goal deferral is experimental, Wash accepts only stable Codex `>=0.179.0 <0.180.0`. Before browsing, Wash checks that the server's `userAgent` starts with `wash/0.179.<patch>` (for example, `wash/0.179.1`). This is the server version, not Wash's client version (`0.3.1`). Wash ignores optional whitespace-separated metadata but rejects a second `wash/<version>` token, even an identical one.
 
 Wash reads all pages without resuming the source. Failed and interrupted turns aren't cuts, but a later completed answer can qualify if the retained history is complete and tools have finished. A standalone compaction isn't an answer. Active turns or duplicate turn IDs block review.
 
