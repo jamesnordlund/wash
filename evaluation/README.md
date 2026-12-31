@@ -1,6 +1,8 @@
 # Boundary evaluation workstream
 
-Evaluation is separate from release packaging and readiness. Checked-in fixtures are deterministic regressions, not held-out accuracy, installed-host, native-continuation, or artifact evidence. Suggestions are development-only and are not distributed in the Claude or Pi preview workflows.
+Evaluation is separate from release packaging and readiness. Checked-in fixtures are deterministic regressions, not held-out accuracy, installed-host, native-continuation, or artifact evidence. Suggestions remain offline research. No Wash recovery entry point runs the evaluator or selects a cut for the user.
+
+From the checkout root after `npm ci --ignore-scripts`, run `npm run eval:fixtures`. It compiles the evaluation runtime to `build/evaluation/runtime/` with `tsconfig.strict.json` before running both regressions. Do this before invoking either evaluator directly, and repeat after source changes. `npm run build` alone creates the shipping `dist/`, not the evaluation runtime.
 
 ## Historical heuristic regression
 
@@ -15,14 +17,6 @@ This probe neither selects native shipping cuts nor renders shipping drafts. An 
 The report includes per-case outcomes, early/late turn error where applicable, scripted provider call counts, coverage, fixture latency, and slice counts for clean false positives, contaminated misses, abstentions, acceptable cuts, inspected drafts, and supported/unsupported claims. Real-model cost, reviewer changes, and native resume are unavailable. The unsupported-claim rate is also unavailable when no claims were rendered.
 
 Use `node scripts/evaluate-multi-harness.mjs --negative-fixture` to check rejection of an unsupported rendered claim. It must fail at the grounding gate (`unsupported rendered claims`); failure before that gate is not evidence of claim rejection.
-
-These regressions are separate from packaged Claude/Pi smokes and do not clear publication or suggestion distribution.
-
-## Codex grounding fixture: prospective, not executed
-
-`multi-harness/codex-handoff/grounding.v1.json` is a prospective rubric fixture with status `prospective-not-executed`. It contains three future cases but no committed runner result, external-model execution, candidate-bound output, adjudication, score, or pass state.
-
-Neither `npm run eval:fixtures` nor `node scripts/evaluate-multi-harness.mjs` executes this Codex fixture. Fixture presence is not grounding evidence. The Codex loopback smoke uses a canned provider response and establishes mechanics only; it provides no named-model, grounding, hallucination, prompt-adherence, native-continuation, or suggestion-quality result.
 
 ## Held-out suggestion release gate
 

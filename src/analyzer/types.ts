@@ -1,8 +1,18 @@
 import type { Confidence, WashMode, Hints, Logger } from "../core/index.js";
 import type { ParsedTranscript } from "../transcript-model/index.js";
-import type { RepoState } from "../repo-state/index.js";
 
 export type { Hints };
+
+interface RepoState {
+  branch: string | null;
+  /** null if unavailable, empty if no changes were observed, otherwise a path-free summary. */
+  git_status: string | null;
+  /** Exact repository-root-relative paths. Escape separately for display. */
+  changed_files: string[];
+  recent_commits: string[];
+  /** True when a valid workspace snapshot confirmed a Git worktree. */
+  isRepo: boolean;
+}
 
 export interface AnalyzerInput {
   transcript: ParsedTranscript;

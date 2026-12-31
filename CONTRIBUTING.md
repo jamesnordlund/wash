@@ -1,20 +1,20 @@
 # Contributing
 
-Wash operates on private, vendor-internal session data, so changes are reviewed with a fail-closed bias. Start with an issue for changes to the session adapter, boundary semantics, manifest contract, or installation model.
+Wash operates on private session data. Start with an issue for changes to host integration, cut semantics, recovery contracts or distribution. Prefer refusing an ambiguous operation to guessing.
 
 ## Development
 
-Use Node 22 or 24 and the locked npm toolchain:
+Use a current Node 22 or 24 and npm 10.9.8 in the checkout root:
 
 ```bash
 npm ci --ignore-scripts
 npm run verify
 ```
 
-Add synthetic or thoroughly sanitized fixtures. Never commit a real transcript, credential, unredacted manifest, local Claude settings, or generated `.claude/washes/` content. Tests must cover both the successful path and the failure-before-publication path for transcript mutations.
+Use synthetic or thoroughly sanitized fixtures. Never commit real transcripts, credentials, private output, corrections, session artifacts, unredacted manifests or local host settings. Test successful recovery, refusal before mutation and failures after fork or send, including protection against duplicate submission.
 
-User-visible changes belong under `[Unreleased]` in `CHANGELOG.md`. Changes to the CLI surface, manifest, evaluation schema, skill bundle, or compatibility matrix must update the corresponding contract and documentation in the same pull request.
+Put user-visible changes under `[Unreleased]` in `CHANGELOG.md`. Update affected CLI, extension, distribution, evaluation schema and compatibility contracts and docs in the same pull request.
 
 ## Pull requests
 
-Keep changes focused and explain safety impact, rollback behavior, and compatibility assumptions. `npm run verify` must pass on Node 22 and 24. A real resume canary consumes account usage and is never required without explicit maintainer coordination.
+Keep changes focused and explain safety impact, rollback behavior, and compatibility assumptions. `npm run verify` must pass on Node 22 and 24. Follow the [manual workflow](docs/hardening-workflow.md) for candidate evidence. Real account checks can consume usage and require explicit maintainer coordination.

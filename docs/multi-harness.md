@@ -1,87 +1,37 @@
-# Wash for Pi and Codex
+# Pi and Codex recovery
 
-**Pi 1.6.0 on macOS is preview/manual-copy only.** Wash does not approve, publish, or hand off a native resume command in any shipping Pi profile. Codex provides a separate manual handoff, not a clone workflow. Start with trusted disposable sessions.
+Start with the [build and launch instructions](../README.md). Keep the native source idle. Neither host needs a Wash skill or a separate installer.
 
-## Build Pi from a trusted checkout
+## Pi: the active branch
 
-With Node.js 22+ and npm:
-
-```sh
-npm ci --ignore-scripts
-npm run bundle:pi
-```
-
-Keep the complete `0.2.0` bundle at `build/pi/` together in a trusted location. Its `bundle.json` and `SHA256SUMS` bind the artifact inventory and bytes. The exact Pi peer dependency is `@earendil-works/pi-coding-agent` `1.6.0`.
-
-## Launch the exact supported Pi profile
-
-Start from the exact workspace recorded by the saved session. Configure Pi with these settings:
-
-```json
-{
-  "cacheWarming": "off",
-  "tuiMode": "fullscreen",
-  "terminal": {
-    "hyperlinks": false,
-    "showImages": false
-  }
-}
-```
-
-Then use the canonical Pi 1.6.0 CLI in a local terminal with all documented restrictions:
+In ordinary interactive Pi 1.10.0, `/wash` uses the current saved branch, not its siblings. If you know the ID, you can open it directly from the saved workspace. For a custom session directory:
 
 ```sh
-cd /absolute/path/to/the/exact/saved/workspace
-pi \
-  --no-tools \
-  --no-extensions \
-  --no-mcp \
-  --no-approve \
-  --no-context-files \
-  --no-skills \
-  --no-prompt-templates \
-  --no-themes \
-  --offline \
-  -e /absolute/path/to/Wash/build/pi/extension.ts \
-  --session-dir /absolute/canonical/path/to/pi/sessions \
-  --session SESSION_ID
+pi -e "$WASH/packages/pi/extension.ts" --session "$SOURCE_ID" --session-dir "$DIR"
 ```
 
-All three standard streams must be local TTYs. Pi must be idle with zero active tools; the terminal must be at least 64 columns by 22 rows. The active session ID, session directory, and current workspace must exactly match the launch arguments and saved session. Use a normal CLI launch without Node execution flags.
+The saved file and the directory Pi will fork into must both be outside the workspace. Wait for pending input and tools to finish. A completed assistant answer after a user turn can qualify even after context edits or compaction. Tool calls and results must stay paired in the saved branch and in the messages Pi would restore at the selected cut. Wash checks that second view before forking: an edit can hide a result, or compaction can hide its call.
 
-The supported profile rejects remote/injected/debug state. Do not set `NODE_OPTIONS`, `PI_PACKAGE_DIR`, `PI_CODING_AGENT_SESSION_DIR`, `PI_TUI_WRITE_LOG`, `PI_TUI_DEBUG`, or `PI_TUI_DEBUG_REDRAW`, and do not launch through SSH or MOSH environment state. The extension verifies the canonical Pi package name/version, CLI path, and explicitly loaded extension path. An unsupported or undetectable launch keeps `/wash` registered but shows a static refusal before Wash reads the saved-session source.
+Pi can veto the fork. A fatal switch (rebind) can exit Pi before it supplies a replacement session. In that case, if Wash identified the saved target and reports the correction unsent, verify the fork before using the printed `pi --session` command, **including `--session-dir`**. Once Pi supplies a replacement, that earlier ID alone isn't enough. If the replacement can't be verified, Wash doesn't send. Inspect the picker (`pi --resume --session-dir "$DIR"`) without selecting a disputed target.
 
-These restrictions define the only covered preview profile; they are not a general Pi security sandbox. Pi can render saved transcript fields before `/wash` runs. Use only trusted disposable saved sessions.
+Wash verifies the replacement session, the ordered entry IDs through the cut (excluding labels) and the messages Pi would restore. Pi can move labels and adjust compaction anchors without changing those messages. Wash sends once in the verified replacement with prompt templates disabled.
 
-## Preview an active saved session
+Stay in that session. The **Correction observed once** notice appears as a warning so Pi's own fork status won't replace it. It describes the new user message seen on the active branch, not an independent disk check. Extensions can intercept, delay or change input; don't resend if the notice is missing or delivery is uncertain.
 
-1. In the idle Pi UI, enter `/wash`. Browse cuts on the active saved branch and check retained/omitted counts and nearby excerpts. Wash does not select a source by recency. Some cuts are unavailable when a supported prefix or closed tool pairs cannot be established.
-2. Open **Edit full correction** and write the full multiline draft yourself. The editor is in memory and does not support external-editor actions. Read each preview page and verify the source, workspace, cut, and correction. If the display is too small or the source changes, cancel and start again.
-3. After reviewing every page, choose **Show correction for manual copy**. Wash displays the correction; it does not copy, save, inject, or send it. Copy it yourself and verify the pasted text, including whitespace and wraps.
+## Codex: native resume
 
-The workspace advisory is separate from the correction. Preview does not launch Git and cannot establish that the workspace is clean or reverted. Wash renders its review in the local component rather than Pi's OSC 7501 program-status text, but terminal logging/recording and Pi's earlier host rendering remain outside Wash's confidentiality guarantee.
+Wash starts `codex app-server` over private standard streams. **New safety limitation:** Wash requires exactly Codex 0.179.0 for experimental goal deferral. Before browsing, Wash checks for the exact leading token `wash/0.179.0` in the server's reported user agent. That's the server release, not a minimum, an earlier pin or Wash's client version (`0.3.0`).
 
-Native Pi publication remains held. The shipping bundle contains no publication writer or callable publication path and no automatic cut selector, suggestion/model provider, evaluator, or draft injector. The supported flow makes no provider request and writes no session, audit, clone, correction, or workspace content.
+Wash reads all pages without resuming the source. Failed and interrupted turns aren't cuts, but a later completed answer can qualify if the retained history is complete and tools have finished. A standalone compaction isn't an answer. Active turns or duplicate turn IDs block review.
 
-## Manual Codex handoff
+Codex treats `!` as a shell escape if it's the **first character**, even after `--`. Wash blocks it before confirmation. It doesn't trim the correction: a later `!`, even after a space or newline, stays literal. Other processes may read the correction in the argument list. Thread attachments may survive the cut.
 
-From a trusted checkout, install plugin version `0.1.0`. The supported mechanics smoke requires Codex `0.172.0`:
+1. Wash requests a persistent fork through the chosen turn and defers goal continuation at creation to prevent work before the correction. Codex can copy the **current** goal even if set after the cut. Deferral alone doesn't prevent that goal from redirecting this correction or later work.
+2. The first reported ID is provisional. Wash checks the fork reply for a distinct, saved, idle child of the source in the same workspace. It clears the goal **only on that child** and requires an explicit `goal: null` on readback. The source goal stays intact.
+3. Wash checks for conflicts and unexpected work through clean App Server shutdown. Only then does it launch the same local executable once as `codex --no-daemon resume ID -- D`. Wash supplies the fork ID and passes your correction (`D`) as one literal argument without a shell. Don't run this command yourself.
 
-```sh
-codex plugin marketplace add /absolute/path/to/Wash/packages/codex-handoff
-codex plugin add wash-handoff@wash-local
-```
+This is Wash's only Codex handoff. The interactive CLI runs its server in-process. It neither starts nor connects to a shared daemon, and `--remote` is incompatible. The fork stays on disk by ID regardless of daemon lifetime.
 
-In the source chat, select the installed `wash-handoff` skill or enter `$wash-handoff:wash-handoff`. Add constraints you want to carry forward. Review and edit the response labeled **Manual handoff — no clone created.** If the skill asks one focused question for missing information, answer it in the current chat first. Paste only the approved fenced draft into a fresh Codex chat yourself. If you do nothing, no handoff occurs.
+Codex inherits your working directory and environment. Your current local configuration and workspace trust settings apply. Check them before confirming: network policy, approvals (including automatic approvals) and prompts may differ from the source session. `--no-daemon` doesn't bypass these controls. Codex can submit immediately, run commands and change files.
 
-The package adds metadata and one prompt skill only: no Wash tools, hooks, scripts, writers, chat switcher, clone creator, publisher, or resume mechanism. No full Codex `/wash` or native clone path ships, and Wash does not edit Codex private rollout files. The skill's instructions do not change ordinary Codex permissions. It uses only context Codex makes available to the current conversation and cannot recover omitted history. Review for correctness and sensitive information before pasting.
-
-The exact Codex `0.172.0` loopback smoke uses a canned local provider and covers package/chat mechanics only. It is not a named-model run and does not establish grounding, prompt adherence, native continuation, or suggestion quality. See the [evaluation workstream](../evaluation/README.md#codex-grounding-fixture-prospective-not-executed) for the exercised mechanics and prospective, not-executed grounding fixture.
-
-Remove the plugin with:
-
-```sh
-codex plugin remove wash-handoff@wash-local
-```
-
-See [compatibility](compatibility.md) for the evidence taxonomy and [limitations](limitations.md) for product boundaries.
+If anything is uncertain, [inspect native history without resuming](limitations.md#after-a-stop-or-interruption). Even cancellation can leave a fork with a copied goal.

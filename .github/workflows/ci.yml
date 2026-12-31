@@ -30,20 +30,26 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+      - name: Use pinned npm
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/wash-npm" --ignore-scripts --no-audit --no-fund npm@10.9.8
+          echo "$RUNNER_TEMP/wash-npm/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Install locked dependencies
-        run: npm ci --ignore-scripts
+        shell: bash
+        run: |
+          test "$(npm --version)" = 10.9.8
+          npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
       - run: npm run format:check
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run typecheck:strict
       - run: npm test
       - run: npm run eval:fixtures
-      - name: Smoke-test build isolation and installed Claude skill
+      - name: Check shipping inventory and offline Claude and Codex commands
         run: npm run smoke:build-isolation
-      - name: Smoke-test installed Claude launcher with offline fixture
-        if: matrix.os == 'macos-latest' && matrix.node == 24
-        run: node scripts/smoke-claude-preview.mjs
-      - name: Smoke-test installed Pi 1.6.0 manual preview
+      - name: Typecheck and load /wash in isolated Pi 1.10.0
         if: matrix.os == 'macos-latest' && matrix.node == 24
         shell: bash
         run: |
@@ -62,8 +68,7 @@ jobs:
               npm_config_userconfig="$npm_user_config" \
               npm_config_globalconfig="$npm_global_config" npm --version
           )"
-          npm_major="${npm_version%%.*}"
-          printf 'Isolated npm major: %s\n' "$npm_major"
+          test "$npm_version" = 10.9.8
           resolved_user_config="$(
             cd "$pi_dir"
             env -i PATH="$PATH" HOME="$pi_dir/home" \
@@ -141,13 +146,9 @@ jobs:
               npm_config_userconfig="$npm_user_config" \
               npm_config_globalconfig="$npm_global_config" \
               npm install --prefix "$pi_dir" --ignore-scripts --no-audit --no-fund \
-              @earendil-works/pi-coding-agent@1.6.0
+              @earendil-works/pi-coding-agent@1.10.0
           )
-          env -i PATH="$PATH" HOME="$pi_dir/home" \
-            npm_config_userconfig="$npm_user_config" \
-            npm_config_globalconfig="$npm_global_config" \
-            npm run smoke:build-isolation -- "$pi_dir/node_modules/@earendil-works/pi-coding-agent" --launch-only
-          env -i PATH="$PATH" HOME="$pi_dir/home" WASH_SMOKE_TEMP="$pi_dir" \
+          env -i PATH="$PATH" HOME="$pi_dir/home" TMPDIR="$pi_dir" \
             npm_config_userconfig="$npm_user_config" \
             npm_config_globalconfig="$npm_global_config" \
             node scripts/smoke-pi.mjs "$pi_dir/node_modules/@earendil-works/pi-coding-agent"
@@ -172,3 +173,5 @@ jobs:
             "$npm_user_identity" "$npm_global_identity"
       - name: Audit dependencies
         run: npm audit --audit-level=high
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high

@@ -1,30 +1,13 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { piAnalysisView, prefixAt } from "../build/evaluation/runtime/pi/analysis.js";
+import { computeSuggestion } from "../build/evaluation/runtime/analyzer/suggestion.js";
+import {
+  enforceGrounding,
+  inspectRenderedExcerpt,
+  scoreSuggestedCut,
+} from "../build/evaluation/runtime/evaluation/suggestions.js";
 
-const root = fileURLToPath(new URL("../", import.meta.url));
-// Developer build only. Do not run the release bundlers or discover providers.
-execFileSync(
-  process.execPath,
-  [
-    "node_modules/typescript/bin/tsc",
-    "-p",
-    "tsconfig.json",
-    "--outDir",
-    "build/evaluation/runtime",
-    "--sourceMap",
-    "false",
-    "--declaration",
-    "false",
-  ],
-  { cwd: root, stdio: "inherit" },
-);
-const { piAnalysisView, prefixAt } = await import("../build/evaluation/runtime/src/pi/analysis.js");
-const { computeSuggestion } =
-  await import("../build/evaluation/runtime/src/analyzer/suggestion.js");
-const { enforceGrounding, inspectRenderedExcerpt, scoreSuggestedCut } =
-  await import("../build/evaluation/runtime/src/evaluation/suggestions.js");
 const readFixture = async (name) =>
   JSON.parse(
     await readFile(new URL(`../evaluation/multi-harness/${name}`, import.meta.url), "utf8"),

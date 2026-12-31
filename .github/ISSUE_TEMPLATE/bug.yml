@@ -5,26 +5,26 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: Do not paste private transcripts, credentials, or unredacted manifests. Use a minimal synthetic reproduction.
+      value: Do not paste private transcripts, credentials, or corrections. Use a minimal synthetic reproduction.
   - type: input
     id: version
     attributes:
       label: Wash version
-      placeholder: Output from /wash --version or the bundle manifest
+      placeholder: Version from package.json and checkout commit
     validations:
       required: true
   - type: input
     id: environment
     attributes:
       label: Environment
-      placeholder: OS, Node version, Claude Code version
+      placeholder: OS, Node version, host name and version (Pi, Claude Code or Codex)
     validations:
       required: true
   - type: textarea
     id: reproduction
     attributes:
       label: Synthetic reproduction
-      description: Include the exact command and a sanitized or generated fixture.
+      description: Include /wash in Pi or the exact node /absolute/Wash/dist/cli/bin.js command. Use a synthetic UUID and fixture.
     validations:
       required: true
   - type: textarea

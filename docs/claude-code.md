@@ -1,59 +1,21 @@
-# Wash for Claude Code
+# Claude Code recovery
 
-**The supported profile is Claude Code 2.1.332 on macOS using `sdk-cli` saved transcripts.** Wash can browse cut boundaries in saved text. It has no protected approval action or independent readback of the context Claude would actually load. It does not generate a correction, publish a clone, or provide a resume command.
+Use the [terminal workflow](../README.md#claude-code-21358), not a Claude skill. The executable must be available as `claude` on a trusted absolute PATH entry. Keep the original workspace and account. If [Claude's session picker](https://code.claude.com/docs/en/sessions#where-the-session-picker-looks) omits a print or SDK session, use the full `session_id` from an existing JSON result or the official SDK's `listSessions({ dir, includeWorktrees: false })` metadata (`sessionId`, `cwd`). Never select by recency alone.
 
-## Install the `/wash` skill
+## Why a source may be refused
 
-Install, upgrade, and recover only on local macOS APFS with a working system `/usr/bin/python3` and an owned, safe canonical destination path free of untrusted ACL grants. Use Node.js 22+ and npm from a trusted checkout:
+Wash checks the saved working directory and reads the main conversation through the local Agent SDK, including system rows. It groups each answer's fragments and matches tool calls to results. A cut uses the UUID of the **final fragment** of a completed `end_turn` answer. An apparent ending doesn't count if the same response ID appears again, even beyond a system row.
 
-```sh
-npm ci --ignore-scripts
-npm run install:skill
-```
+Wash stops offering cuts at the first unsupported or unfinished group. An independent earlier answer can still qualify before a partial tool batch, image or document input, refusal or `stop_sequence`. A duplicate message UUID or conflicting session or ancestry anywhere can invalidate the whole review.
 
-The checksummed `0.2.0` bundle is built at `build/skill/wash/` and installed at `~/.claude/skills/wash/` by default. For a project-only install:
+Wash 0.3.0 doesn't support recovery of Claude sessions interrupted during tool use.
 
-```sh
-npm run install:skill -- --scope project --project-dir /path/to/project
-```
+Wash doesn't cross a system row, even if it looks informational. Compaction and API errors both produced SDK rows with `message: undefined`. Wash can't reliably distinguish a duration notice from a change to the context Claude would restore.
 
-The installer refuses to replace an existing installation unless `--force` is supplied. Replacement retains the previous skill under `.claude/.wash-install/` in the selected scope, outside `skills/` discovery. This is an installer backup, not a transcript backup or supported launcher.
+## What confirmation authorizes
 
-Previously installed copies can still contain a legacy publisher. Review both personal and project scopes and manually move historical `wash.backup-*` entries outside skill discovery or remove them. Wash does not automatically migrate or secure old copies. Do not run a legacy launcher.
+The SDK's `forkSession` keeps history through the chosen message UUID. Wash prints the new session ID, returns the terminal to Claude and passes `--resume`, the fork ID, `--` and the correction as separate arguments, without a shell. The separator doesn't disable Claude's own prompt handling. The correction is visible to processes that can read the argument list.
 
-## Recover an interrupted install
+Wash passes through the existing environment. It doesn't run an SDK model query, add credentials, select a billing method or fall back to print mode. Check the account and read any startup prompt, such as [“Resume this conversation?”](https://code.claude.com/docs/en/sessions#resume-usage-limit-dialog). Interactive startup, automatic submission, exact text, authentication, subscription use and billing remain [unverified](compatibility.md).
 
-Run the matching command from the checkout with the original scope and project directory:
-
-```sh
-node scripts/install-skill.mjs recover --scope personal
-node scripts/install-skill.mjs recover --scope project --project-dir <path>
-```
-
-Recovery uses a `pending-v1` journal to finish installing the staged preview. If preparation did not reach that state, the active skill stays in place. Leave locks, journals, and staged files in place for recovery; avoid blind stale-lock cleanup or reactivating a legacy backup.
-
-## Browse saved turns in your own terminal
-
-`/wash` explains how to select the exact saved session and run the installed launcher. The skill interaction itself is an ordinary Claude conversation. Do not paste transcripts, excerpts, or corrections into it. To keep preview local, run the launcher in a private terminal from the exact workspace where the session was saved:
-
-```sh
-WASH_SKILL="$HOME/.claude/skills/wash"
-node "$WASH_SKILL/scripts/run.mjs" doctor
-node "$WASH_SKILL/scripts/run.mjs" preview --session SESSION_UUID
-node "$WASH_SKILL/scripts/run.mjs" preview --session SESSION_UUID --page 2
-node "$WASH_SKILL/scripts/run.mjs" preview --session SESSION_UUID --after MESSAGE_UUID --revision SHA256
-```
-
-- `doctor` reports the expected workspace session directory and whether it is available without selecting or reading a session. `--help` lists arguments; `--version` prints the helper version.
-- `--session` requires the exact saved UUID. The helper does not select by recency, infer the active session, or search for a substitute. `preview --file "/path/to/chosen.jsonl"` can inspect an explicitly selected file if its recorded workspace still exists; it cannot select a session to launch.
-- Each accepted user and assistant record must carry `version: "2.1.332"` and `entrypoint: "sdk-cli"`. Exactly one linked environment attachment must bind the same chain/session/workspace to Darwin. Missing, malformed, conflicting, ambiguous, or unsupported identity refuses before preview content is returned.
-- Each page shows up to ten completed plain-text turns with cut IDs, retained/omitted counts, and nearby escaped excerpts. A selected cut uses the listed assistant message UUID and saved-byte SHA-256 revision. The revision detects a changed file; it is not approval.
-- Tool turns, alternate branches, compaction, unsupported records, stale revisions, and ambiguous session/workspace identity get a refusal rather than a guessed cut.
-
-The launcher ignores stdin, runs no Git query or model, and writes no Wash artifacts. A preview is saved-text inspection, not native-context verification. Check the workspace independently. If you continue in a new Claude conversation, write and paste your own handoff; Wash carries forward no saved prefix.
-
-## Evidence boundary
-
-`npm run smoke:skill` checks the packaged installed layout. `node scripts/smoke-claude-preview.mjs` checks the sanitized 2.1.332/`sdk-cli` fixture and negative profile cases. The optional `--live` mode is distinct exact-host evidence and is not implied by an offline fixture pass.
-
-Candidate identity comes from `build/skill/wash/bundle.json` and `build/skill/wash/SHA256SUMS` after the last artifact-changing command. See [compatibility](compatibility.md) for the evidence taxonomy, [limitations](limitations.md) for product boundaries, and the [manual hardening workflow](hardening-workflow.md) for release handling.
+Neither process exit nor a waiting prompt proves what was submitted. **Don't press Enter to repeat a possibly submitted correction.** [Inspect native history without resuming](limitations.md#after-a-stop-or-interruption).

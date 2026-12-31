@@ -1,151 +1,100 @@
-import { describe, it, expect } from "vitest";
-import { HELP_TEXT, parseArgs } from "../../src/cli/args.js";
-import { buildManifest } from "../../src/manifest/index.js";
-import { manifestContext } from "../manifest/helpers.js";
+import { EventEmitter } from "node:events";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, expect, it, vi } from "vitest";
+import process from "node:process";
+import { washClaude } from "../../src/cli/claude.js";
+import { washCodex } from "../../src/cli/codex.js";
 
-/**
- * Contract-surface guard. Locks the *stable* public surface so an
- * accidental rename/removal is caught deterministically:
- *
- *  1. the CLI flag set (as parsed by `src/cli/args.ts` and advertised in `--help`),
- *  2. the manifest v0.2 top-level JSON keys (built by `src/manifest`),
- *  3. the output filename convention (no-colon UTC stamp).
- *
- * These are snapshotted AND asserted against an explicit expected set so a diff is
- * both visible (snapshot) and self-documenting (hard assertion). Any change here is
- * a deliberate contract change and must be reviewed.
- */
+vi.mock("node:os", async (load) => ({
+  ...(await load<typeof import("node:os")>()),
+  homedir: () => home,
+}));
+vi.mock("node:process", () => ({
+  default: Object.assign(new EventEmitter(), {
+    cwd: () => workspace,
+    env: {},
+    stdin: { isTTY: true },
+    stdout: { isTTY: true },
+    stderr: { isTTY: true, write: vi.fn() },
+  }),
+}));
+vi.mock("../../src/cli/claude.js", () => ({ washClaude: vi.fn() }));
+vi.mock("../../src/cli/codex.js", () => ({ washCodex: vi.fn() }));
 
-/** Every long flag `src/cli/args.ts` recognises (active + meta). */
-const EXPECTED_FLAGS = [
-  "--mode",
-  "--turn",
-  "--conservative",
-  "--aggressive",
-  "--hint",
-  "--since",
-  "--before",
-  "--after",
-  "--keep",
-  "--avoid",
-  "--input",
-  "--project-root",
-  "--output-dir",
-  "--dry-run",
-  "--review",
-  "--force",
-  "--heuristics-only",
-  "--no-model",
-  "--samples",
-  "--consistency",
-  "--token-cap",
-  "--resume-smoke-test",
-  "--help",
-  "--version",
-] as const;
+const root = mkdtempSync(join(tmpdir(), "wash-state-"));
+const workspace = join(root, "workspace");
+const alias = join(root, "alias");
+mkdirSync(workspace);
+symlinkSync(workspace, alias, "junction");
+let home = root;
+afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-const OUTPUT_FILENAME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z-wash\.(json|md)$/;
+const id = "12345678-0000-4000-8000-123456789abc";
+async function run(...args: string[]) {
+  process.argv = ["node", "bin.js", ...args];
+  vi.resetModules();
+  await import("../../src/cli/bin.js");
+}
 
-describe("contract surface", () => {
-  it("locks the CLI flag set (snapshot)", () => {
-    expect([...EXPECTED_FLAGS].sort()).toMatchSnapshot();
-  });
-
-  it("every advertised flag appears in --help text", () => {
-    for (const flag of EXPECTED_FLAGS) {
-      expect(HELP_TEXT, `--help should document ${flag}`).toContain(flag);
-    }
-  });
-
-  it("--help documents no flags beyond the locked set", () => {
-    const advertised = HELP_TEXT.match(/--[a-z][a-z-]*/g) ?? [];
-    const known = new Set<string>(EXPECTED_FLAGS);
-    const extra = [...new Set(advertised)].filter((f) => !known.has(f));
-    expect(extra).toEqual([]);
-  });
-
-  it("parser accepts every active flag without a usage error", () => {
-    // Value-taking flags get a dummy value; boolean flags stand alone.
-    const argv = [
-      "--mode",
-      "auto",
-      "--turn",
-      "3",
-      "--conservative",
-      "--hint",
-      "h",
-      "--since",
-      "s",
-      "--before",
-      "b",
-      "--after",
-      "a",
-      "--keep",
-      "k",
-      "--avoid",
-      "v",
-      "--input",
-      "auto",
-      "--project-root",
-      ".",
-      "--output-dir",
-      ".claude/washes",
-      "--dry-run",
-      "--review",
-      "--force",
-      "--heuristics-only",
-      "--no-model",
-      "--token-cap",
-      "800",
-      "--resume-smoke-test",
-    ];
-    expect(() => parseArgs(argv)).not.toThrow();
-  });
-
-  it("locks the manifest v0.3 top-level JSON keys (snapshot)", () => {
-    const manifest = buildManifest(manifestContext());
-    expect(manifest.version).toBe("0.3");
-    expect(Object.keys(manifest)).toMatchSnapshot();
-  });
-
-  it("manifest top-level keys match the v0.3 schema exactly", () => {
-    const manifest = buildManifest(manifestContext());
-    expect(Object.keys(manifest)).toEqual([
-      "version",
-      "created_at",
-      "mode",
-      "source_session",
-      "whitewashed_session",
-      "boundary",
-      "replacement_tail",
-      "evidence_backed_claims",
-      "verified_facts",
-      "failed_paths_to_avoid",
-      "corrected_conclusions",
-      "open_questions",
-      "relevant_files",
-      "commands_and_tests",
-      "repo_state",
-      "schema_fingerprint",
-      "disk_reconciliation",
-      "distillation",
-      "analyzer_sampling",
-      "session_adapter",
-      "artifact_integrity",
-    ]);
-  });
-
-  it("locks the output filename convention (no colon; NTFS-safe)", () => {
-    // Representative stamped filenames the manifest writer emits.
-    const json = "2026-07-07T21-14-33Z-wash.json";
-    const md = "2026-07-07T21-14-33Z-wash.md";
-    expect(json).toMatch(OUTPUT_FILENAME_RE);
-    expect(md).toMatch(OUTPUT_FILENAME_RE);
-    // Colons are illegal on NTFS — the stamp must never contain one.
-    expect(json).not.toContain(":");
-    expect(OUTPUT_FILENAME_RE.source).toMatchSnapshot();
-    // Negative controls: the guard rejects a colon-bearing or off-pattern name.
-    expect("2026-07-07T21:14:33Z-wash.json").not.toMatch(OUTPUT_FILENAME_RE);
-    expect("wash.json").not.toMatch(OUTPUT_FILENAME_RE);
-  });
+afterEach(() => {
+  vi.clearAllMocks();
+  home = root;
+  process.env = {};
+  process.exitCode = undefined;
+  process.stdin.isTTY = true;
 });
+
+it("only accepts an explicit native host and one full UUID", async () => {
+  for (const args of [
+    [],
+    ["preview", id],
+    ["claude"],
+    ["codex", "--help"],
+    ["claude", id, "--force"],
+    ["codex", id.slice(1)],
+    ["claude", id + "\n"],
+  ]) {
+    await run(...args);
+    expect(process.exitCode).toBe(1);
+  }
+  expect(vi.mocked(process.stderr.write).mock.calls[0]?.[0]).toMatchSnapshot();
+  expect(washClaude).not.toHaveBeenCalled();
+  expect(washCodex).not.toHaveBeenCalled();
+});
+
+it("refuses piped input before consulting either host", async () => {
+  process.stdin.isTTY = false;
+  await run("claude", id);
+  expect(washClaude).not.toHaveBeenCalled();
+  expect(process.exitCode).toBe(1);
+});
+
+it.each([
+  ["claude", "CLAUDE_CONFIG_DIR"],
+  ["codex", "CODEX_HOME"],
+])("refuses %s state in the workspace before dispatch", async (host, key) => {
+  for (const path of [workspace, "new-state", join(alias, "missing", "child")]) {
+    process.env[key] = path;
+    await run(host, id);
+  }
+  delete process.env[key];
+  home = workspace;
+  await run(host, id);
+  expect(washClaude).not.toHaveBeenCalled();
+  expect(washCodex).not.toHaveBeenCalled();
+  expect(process.exitCode).toBe(1);
+  expect(process.stderr.write).toHaveBeenCalledTimes(4);
+});
+
+it.each(["claude", "codex"])(
+  "dispatches %s once in this workspace and removes handlers",
+  async (host) => {
+    await run(host, id);
+    const handler = host === "claude" ? washClaude : washCodex;
+    expect(handler).toHaveBeenCalledExactlyOnceWith(id, workspace, expect.any(AbortSignal));
+    expect(process.listenerCount("SIGINT")).toBe(0);
+    expect(process.listenerCount("SIGTERM")).toBe(0);
+  },
+);

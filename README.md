@@ -1,62 +1,75 @@
 # Wash
 
-**Pick a point, write a correction, and review it locally.** Wash is a pre-alpha tool for manual conversation recovery, not a workspace rollback. Claude Code and Pi are preview-only. Codex provides a separate manual handoff.
+Wash forks a saved conversation at the last answer you want to keep. You choose that answer and write the next user message. For example, keep the agent's diagnosis, drop the wrong fix and the debate that followed, and ask for a smaller change.
 
-> [!WARNING]
-> Use a trusted checkout and disposable sessions. The original session remains sensitive. Native Pi publication and automatic cut/correction suggestions are not distributed. The held-out suggestion gate remains `blocked-no-held-out-evidence`.
+**Wash doesn't roll back files or Git.** It leaves the original session intact. After confirmation the agent can act immediately under native permissions, including automatic approvals. Claude and Codex receive your correction **in process arguments** that other processes may read. Don't include secrets. Start with a disposable session. [Interactive delivery through Wash](docs/compatibility.md) worked in one isolated Codex check and remains unverified for Claude.
 
-## Quick start
+## Build first
 
-### Install the Claude Code `/wash` skill
-
-The supported Claude profile is **Claude Code 2.1.332 on macOS using `sdk-cli` saved transcripts**. Wash provides saved-text preview only: no protected approval, native-context readback, clone, or resume command. Installation requires a safe owned destination on local macOS APFS, a working system `/usr/bin/python3`, Node.js 22+, and npm.
+Build the experimental `0.3.0` candidate from source. Use a trusted checkout, a current Node.js 22 or 24 and npm 10.9.8. Pi 1.10.0 requires Node 22.19 or newer. In a POSIX shell:
 
 ```sh
+cd /absolute/path/to/Wash
 npm ci --ignore-scripts
-npm run install:skill
+npm run build
+WASH=$(pwd -P)
+cd /absolute/path/to/the/saved/workspace
 ```
 
-`/wash` explains how to select an exact saved session. Browse it yourself in a private terminal from the exact saved workspace. With the default user-wide install:
+Keep the checkout and its build together; Pi also imports files from `dist/`. Rebuild after updates. Run **one** of the following workflows yourself in that same shell, from the exact source directory, not from an agent tool.
+
+- Use a private terminal with bracketed paste, at least 64 columns × 14 rows for the CLI or 40 × 14 for Pi. Don't redirect streams.
+- Have the chosen host already installed and configured. Use a stable `PATH` of trusted absolute directories, not workspace executables. Keep the same profile and private native storage outside the workspace (Pi session directory, `CLAUDE_CONFIG_DIR` or `~/.claude`, `CODEX_HOME` or `~/.codex`).
+- Use an idle, saved local source. Don't change it during review: rechecking and forking are separate operations. Check the files, permissions, hooks and account first. Normal provider usage can cost money.
+
+## Choose a source
+
+### Pi 1.10.0
 
 ```sh
-node "$HOME/.claude/skills/wash/scripts/run.mjs" preview --session SESSION_UUID
+pi -e "$WASH/packages/pi/extension.ts"
 ```
 
-The launcher stays local; the Claude skill interaction itself does not. Do not paste transcript excerpts or corrections into the skill. See the [Claude Code guide](docs/claude-code.md) for the exact profile, project-only installation, recovery, and refusal behavior.
+Use `/resume` to pick the saved session, [`/session`](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/usage.md#continue-or-start-over) to check its ID, then `/wash` on the active branch. For custom storage add `--session-dir "$DIR"` at launch, using the original absolute directory.
 
-### Pi: restricted preview and manual copy
+Browse with **Previous turn** or **Next turn**, then choose **Use this cut**. Follow the editor's newline and review keys. Choose **Continue review** through the pages, then **Edit**, **Cancel** or **Fork and send**. Esc cancels. Pi can keep answers after context edits or compaction. Wash [checks what Pi would restore](docs/multi-harness.md#pi-the-active-branch) before forking and verifies the new session before sending.
 
-Build with Node.js 22+ and npm:
+### Claude Code 2.1.358
+
+In the source session (picker: `claude --resume`), use [`/status`](https://github.com/anthropics/claude-code/blob/v2.1.358/CHANGELOG.md?plain=1#L66) to get the full session ID. Exit to the shell and set `SESSION_UUID` to that lowercase UUID.
 
 ```sh
-npm ci --ignore-scripts
-npm run bundle:pi
+node "$WASH/dist/cli/bin.js" claude "$SESSION_UUID"
 ```
 
-The supported Pi profile is **exact Pi 1.6.0 on macOS**, launched locally from the saved workspace with the complete restricted flag, session, settings, TTY, and terminal profile documented in the [Pi guide](docs/multi-harness.md#launch-the-exact-supported-pi-profile). Unsupported or undetectable launches refuse before Wash reads the saved-session source.
+The Agent SDK 0.3.358 forks locally. Wash launches interactive Claude with your existing environment. Claude can expand shortcuts, so Wash rejects `@` anywhere and `/` or `!` as the first nonspace character. Watch for startup prompts. Account selection, subscription use and billing are unverified. [Claude limits](docs/claude-code.md)
 
-In the supported profile, enter `/wash` to browse cuts on the active saved branch and write and review a full multiline correction. Wash makes no provider request, writes no session/audit/clone/workspace content, and injects no draft into chat. After review, choose **Show correction for manual copy** and copy it yourself. Native publication remains held because Pi may render saved fields before Wash can establish a safe review surface.
+### Codex 0.179.0
 
-### Codex: manual handoff only
+**New safety limitation:** Wash requires exactly Codex 0.179.0 for experimental goal deferral. This is not a minimum, a previous pin or the Wash client version.
 
-The source-distributed Codex plugin is version `0.1.0`; its supported mechanics smoke requires **Codex 0.172.0**. The skill drafts a short continuation message. It does not fork a session, preserve its prefix, create or switch a chat, or return a resume command.
+In the source thread (picker: `codex resume`), open `/status` and find the **Session** tab or section. Copy its [Session](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/tui/src/status/card.rs#L881-L887) ID, not **Forked from**. Exit to the shell and set `THREAD_UUID` to that full lowercase UUID.
 
 ```sh
-codex plugin marketplace add /absolute/path/to/Wash/packages/codex-handoff
-codex plugin add wash-handoff@wash-local
+node "$WASH/dist/cli/bin.js" codex "$THREAD_UUID"
 ```
 
-1. In the source chat, enter `$wash-handoff:wash-handoff` and add any constraints to carry forward.
-2. Review and edit the draft labeled **Manual handoff — no clone created.**
-3. Paste only the approved draft into a fresh Codex chat yourself.
+Wash rejects `!` as the very first character of a correction because Codex treats it as a shell escape. Thread attachments may survive the cut.
 
-The committed loopback smoke checks installation and chat mechanics with a canned provider response. It is not a named-model run and does not establish grounding quality or native continuation. See the [multi-harness guide](docs/multi-harness.md#manual-codex-handoff).
+Wash defers goal continuation when forking, clears the copied goal **only on the verified fork** and checks that it's gone. After a clean App Server shutdown, Wash opens the fork locally with `codex --no-daemon resume` and passes your correction. Stay in that terminal; don't send it yourself. [How the fork works](docs/multi-harness.md#codex-native-resume)
 
-## Development and release evidence
+## Terminal keys for Claude and Codex
 
-- [Compatibility and evidence categories](docs/compatibility.md)
-- [Limitations](docs/limitations.md) and [security policy](SECURITY.md)
-- [Manual clean-candidate workflow](docs/hardening-workflow.md)
-- [Evaluation fixtures and blocked suggestion gate](evaluation/README.md)
+1. Start at the latest eligible answer. Compaction can retain earlier reasoning; check the excerpts. Use **p** for the previous cut and **n** for the next page or cut. On the last page press **Enter** to choose.
+2. Type or paste a nonblank correction. **Enter** inserts a newline; **Backspace** deletes from the end; **Ctrl-U** clears. Press **Ctrl-R** separately to review.
+3. Check the source, workspace, last retained answer, first omitted item (`none` at the end) and every line of the correction. **n** advances pages; **e** returns to editing. Review again after edits. Press **Ctrl-F** on the final page only to **Fork and send**.
 
-`npm run verify` is a development convenience, not an aggregate release verifier or readiness record. Follow the [manual workflow](docs/hardening-workflow.md) for the clean-candidate sequence, artifact capture, invalidation rules, and requester-only Gate 5.
+Before confirmation, **Ctrl-C** or **Ctrl-D** cancels without a fork or send. Outside the editor, **q** also cancels.
+
+## If something goes wrong
+
+**Don't repeat the correction or run Wash again to fix a missing reply.** Inspect native history without resuming, even if Codex prints a resume command. A provisional ID isn't a recovery target. If Codex may have created a fork, even on cancellation, a copied goal may persist and redirect work. Before resuming, safely identify the fork, clear its goal if needed and verify absence with native controls. See [limits and recovery by phase](docs/limitations.md).
+
+Upgrading? Disable old skills, plugins and extensions separately. Nothing migrates. To back out, stop invoking Wash and unload the extension. Native forks and any agent changes remain.
+
+[Security](SECURITY.md) · [Support](SUPPORT.md) · [Contributing](CONTRIBUTING.md) · [Manual checks](docs/hardening-workflow.md) · [Offline evaluation](evaluation/README.md)
