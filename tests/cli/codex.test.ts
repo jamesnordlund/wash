@@ -176,7 +176,7 @@ it.each([
   expect(output).toMatch(
     /new safety limitation.*exactly Codex 0\.179\.0.*experimental goal deferral/i,
   );
-  expect(output).not.toMatch(/child unknown|codex resume/);
+  expect(output).not.toMatch(/child unknown|codex (?:--no-daemon )?resume/);
 });
 
 it.each([true, false])("defers and clears before launch (goal: %s)", async (active) => {
@@ -254,7 +254,7 @@ it.each([true, false])("defers and clears before launch (goal: %s)", async (acti
   expect(calls("thread/goal/get")[0]?.params).toEqual({ threadId: fork });
   expect(output).toContain(fork);
   expect(output).toContain("uncertain");
-  expect(output).not.toContain("codex resume");
+  expect(output).not.toMatch(/codex (?:--no-daemon )?resume/);
 });
 
 it.each([correction, "/compact", " !cmd", "\n!cmd", "hi!", "@x"])(
@@ -263,7 +263,7 @@ it.each([correction, "/compact", " !cmd", "\n!cmd", "hi!", "@x"])(
     vi.mocked(reviewTerminal).mockResolvedValue({ cutId: "B", correction });
     await run();
     expect(spawn).toHaveBeenCalledTimes(2);
-    expect(spawn).toHaveBeenLastCalledWith(cli, ["resume", fork, "--", correction], {
+    expect(spawn).toHaveBeenLastCalledWith(cli, ["--no-daemon", "resume", fork, "--", correction], {
       cwd: dir,
       stdio: "inherit",
     });
@@ -398,7 +398,7 @@ function stopped() {
   expect(spawn).toHaveBeenCalledOnce();
   expect(output).toMatch(/unsent/i);
   expect(output).toContain("Inspect native history");
-  expect(output).not.toContain("codex resume");
+  expect(output).not.toMatch(/codex (?:--no-daemon )?resume/);
   expect(process.exitCode).toBe(1);
 }
 
@@ -616,11 +616,11 @@ it.each(["missing", "changed", "abort", "spawn error", "exit", "signal"])(
     expect(output).toContain(fork);
     if (action === "exit" || action === "signal") {
       expect(output).toContain("uncertain");
-      expect(output).not.toMatch(/codex resume|unsent/);
+      expect(output).not.toMatch(/codex (?:--no-daemon )?resume|unsent/);
       expect(output).toContain("Inspect native history");
     } else {
       expect(output).toMatch(/unsent/i);
-      expect(output).toContain("codex resume " + fork);
+      expect(output).toContain("codex --no-daemon resume " + fork + "\n");
     }
     expect(spawn).toHaveBeenCalledTimes(["missing", "changed", "abort"].includes(action) ? 1 : 2);
   },

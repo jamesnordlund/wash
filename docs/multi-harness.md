@@ -28,6 +28,10 @@ Codex treats `!` as a shell escape if it's the **first character**, even after `
 
 1. Wash requests a persistent fork through the chosen turn and defers goal continuation at creation to prevent work before the correction. Codex can copy the **current** goal even if set after the cut. Deferral alone doesn't prevent that goal from redirecting this correction or later work.
 2. The first reported ID is provisional. Wash checks the fork reply for a distinct, saved, idle child of the source in the same workspace. It clears the goal **only on that child** and requires an explicit `goal: null` on readback. The source goal stays intact.
-3. Wash checks for conflicts and unexpected work through clean App Server shutdown. Only then does it launch the same executable once as `codex resume ID -- D`, passing the correction D as one argument without a shell. Native permissions apply, including automatic approvals. Codex can submit immediately, run commands and change files. Wash doesn't handle the turn or override approvals.
+3. Wash checks for conflicts and unexpected work through clean App Server shutdown. Only then does it launch the same local executable once as `codex --no-daemon resume ID -- D`. Wash supplies the fork ID and passes your correction (`D`) as one literal argument without a shell. Don't run this command yourself.
+
+This is Wash's only Codex handoff. The interactive CLI runs its server in-process. It neither starts nor connects to a shared daemon, and `--remote` is incompatible. The fork stays on disk by ID regardless of daemon lifetime.
+
+Codex inherits your working directory and environment. Your current local configuration and workspace trust settings apply. Check them before confirming: network policy, approvals (including automatic approvals) and prompts may differ from the source session. `--no-daemon` doesn't bypass these controls. Codex can submit immediately, run commands and change files.
 
 If anything is uncertain, [inspect native history without resuming](limitations.md#after-a-stop-or-interruption). Even cancellation can leave a fork with a copied goal.

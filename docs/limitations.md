@@ -19,10 +19,10 @@ Wash rechecks the entire active Pi branch or the full history returned by Claude
 - **No fork.** Cancellation before confirmation, failed preflight or a definite Pi veto leaves the correction unsent.
 - **Verified fork, definitely unsent.** If the interactive CLI never started or Pi failed to switch to a known target, preserve the existing fork. Check its history and permissions. For [Pi switch failures](multi-harness.md#pi-the-active-branch), distinguish a known target at exit from an unverified replacement.
 
-Use a recovery command **only for a verified, safe fork with known delivery status** in the same workspace and profile. Prefer the printed command when available. These examples take the fork ID, **not** the source ID, and no prompt:
+Use a recovery command **only for a verified, safe fork with known delivery status** in the same workspace and profile. Prefer the command printed by Wash when available. These examples take the fork ID, **not** the source ID, and no prompt:
 
 - Pi: `pi --session "$FORK" --session-dir "$DIR"` with the directory used for the fork.
 - [Claude](claude-code.md): `claude --resume "$FORK"`.
-- Codex: `codex resume "$FORK"` only after clean App Server shutdown and verified goal absence.
+- Codex: Use `codex --no-daemon resume "$FORK"` only if you know interactive Codex never started, the App Server shut down cleanly and you've verified the fork has no goal.
 
 Wash never retries or independently reopens a sent fork to prove persistence. Check the [host evidence](compatibility.md) before relying on any recovery path.

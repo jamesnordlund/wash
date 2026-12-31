@@ -2,7 +2,7 @@
 
 Wash forks a saved conversation at the last answer you want to keep. You choose that answer and write the next user message. For example, keep the agent's diagnosis, drop the wrong fix and the debate that followed, and ask for a smaller change.
 
-**Wash doesn't roll back files or Git.** It leaves the original session intact. After confirmation the agent can act immediately under native permissions, including automatic approvals. Claude and Codex receive your correction **in process arguments** that other processes may read. Don't include secrets. Start with a disposable session; [interactive delivery through Wash remains unverified for both CLIs](docs/compatibility.md).
+**Wash doesn't roll back files or Git.** It leaves the original session intact. After confirmation the agent can act immediately under native permissions, including automatic approvals. Claude and Codex receive your correction **in process arguments** that other processes may read. Don't include secrets. Start with a disposable session. [Interactive delivery through Wash](docs/compatibility.md) worked in one isolated Codex check and remains unverified for Claude.
 
 ## Build first
 
@@ -56,7 +56,7 @@ node "$WASH/dist/cli/bin.js" codex "$THREAD_UUID"
 
 Wash rejects `!` as the very first character of a correction because Codex treats it as a shell escape. Thread attachments may survive the cut.
 
-Wash defers goal continuation when forking, clears the copied goal **only on the verified fork** and checks that it's gone. After a clean App Server shutdown, Wash launches interactive `codex resume` with your correction. It can submit immediately under your existing permissions, including automatic approvals. [How the fork works](docs/multi-harness.md#codex-native-resume)
+Wash defers goal continuation when forking, clears the copied goal **only on the verified fork** and checks that it's gone. After a clean App Server shutdown, Wash opens the fork locally with `codex --no-daemon resume` and passes your correction. Stay in that terminal; don't send it yourself. [How the fork works](docs/multi-harness.md#codex-native-resume)
 
 ## Terminal keys for Claude and Codex
 
@@ -68,7 +68,7 @@ Before confirmation, **Ctrl-C** or **Ctrl-D** cancels without a fork or send. Ou
 
 ## If something goes wrong
 
-**Don't repeat the correction or run Wash again to fix a missing reply.** Inspect native history without resuming. A provisional ID isn't a recovery target. If Codex may have created a fork, even on cancellation, a copied goal may persist and redirect work. Before resuming, safely identify the fork, clear its goal if needed and verify absence with native controls. See [limits and recovery by phase](docs/limitations.md).
+**Don't repeat the correction or run Wash again to fix a missing reply.** Inspect native history without resuming, even if Codex prints a resume command. A provisional ID isn't a recovery target. If Codex may have created a fork, even on cancellation, a copied goal may persist and redirect work. Before resuming, safely identify the fork, clear its goal if needed and verify absence with native controls. See [limits and recovery by phase](docs/limitations.md).
 
 Upgrading? Disable old skills, plugins and extensions separately. Nothing migrates. To back out, stop invoking Wash and unload the extension. Native forks and any agent changes remain.
 

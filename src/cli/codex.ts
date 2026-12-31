@@ -367,7 +367,12 @@ export async function washCodex(threadId: string, dir: string, signal: AbortSign
     check(clean && !conflict);
     ready = true;
     check(executable("codex") === cli);
-    const delivery = await handover(cli, ["resume", fork, "--", correction], dir, signal);
+    const delivery = await handover(
+      cli,
+      ["--no-daemon", "resume", fork, "--", correction],
+      dir,
+      signal,
+    );
     if (delivery === "uncertain") {
       say(
         "Interactive Codex handover: delivery and persistence uncertain. Inspect native history first; do not resend.",
@@ -390,5 +395,5 @@ export async function washCodex(threadId: string, dir: string, signal: AbortSign
     }
   }
   process.exitCode = 1;
-  say("Correction unsent. Recover in the same workspace/profile: codex resume " + fork);
+  say("Correction unsent. Recover in the same workspace/profile: codex --no-daemon resume " + fork);
 }
