@@ -311,13 +311,16 @@ export async function washCodex(threadId: string, dir: string, signal: AbortSign
     let correction: string;
     let clean: boolean;
     try {
-      phase =
-        "New safety limitation: Wash requires exactly Codex 0.179.0 for experimental goal deferral (not a minimum, a prior pin or the Wash version)";
+      phase = "Wash requires Codex >=0.179.0 <0.180.0 for experimental goal deferral";
       const { userAgent } = await server.call("initialize", {
-        clientInfo: { name: "wash", version: "0.3.0" },
+        clientInfo: { name: "wash", version: "0.3.1" },
         capabilities: { experimentalApi: true },
       });
-      check(typeof userAgent === "string" && /^wash\/0\.179\.0(?:\s|$)/u.test(userAgent));
+      check(
+        typeof userAgent === "string" &&
+          /^wash\/0\.179\.(?:0|[1-9]\d*)(?:\s|$)/u.test(userAgent) &&
+          !/\swash\/\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.+-]+)?(?:\s|$)/u.test(userAgent),
+      );
       server.send({ method: "initialized" });
       phase = "Codex history unavailable, ambiguous, incomplete or in another workspace";
       const snapshot = await history(server, threadId, dir);

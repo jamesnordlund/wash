@@ -7,14 +7,14 @@ This project is experimental pre-alpha software. The format is loosely based on
 
 ## [Unreleased]
 
-**Breaking candidate: 0.3.0** (root and Pi). This replaces the unreleased 0.2.0 previews. [Build from a trusted checkout](README.md#build-first) before using any host.
+**Breaking candidate: 0.3.1** (root and Pi). This replaces the unreleased 0.2.0 previews. [Build from a trusted checkout](README.md#build-first) before using any host.
 
 ### Changed
 
 - Pick a completed answer, review the retained and omitted history excerpts and your full correction, then confirm once. Wash rechecks the source before asking the host to fork. It doesn't roll back files or Git. The agent can act under native permissions.
-- Pi 1.10.0: `/wash` can keep answers after compaction or context edits. It checks the context Pi will restore and sends only in the verified replacement session.
+- `/wash` now accepts stable Pi `>=1.10.0 <2.0.0` and can keep answers after compaction or context edits. It checks the context Pi will restore and sends only in the verified replacement session.
 - Claude Code 2.1.358: Wash can offer an earlier completed answer before an unsupported or unfinished tail. It forks with Agent SDK 0.3.358 and launches interactive Claude. Sessions interrupted during tool use remain unsupported.
-- **New safety limitation:** exactly Codex 0.179.0 is required for experimental goal deferral. Completed answers after failed or interrupted turns can qualify. Wash blocks an initial `!`. It defers goal continuation at fork creation, clears the copied goal only on the verified fork and checks that it's gone before clean shutdown. Wash then opens the fork with `codex --no-daemon resume`, using a local in-process server. Attachments may survive.
+- Wash accepts only stable Codex `>=0.179.0 <0.180.0` because goal deferral is experimental. The server's user agent must start with a `wash/<version>` token. Wash rejects a second one. Completed answers after failed or interrupted turns can qualify. Wash blocks an initial `!`. It defers goal continuation at fork creation, clears the copied goal only on the verified fork and checks that it's gone before clean shutdown. Wash then opens the fork with `codex --no-daemon resume`, using a local in-process server. Attachments may survive.
 - Both interactive CLIs receive the correction in process arguments and can act immediately under native permissions, including automatic approvals. [What was verified](docs/compatibility.md).
 - [Inspect native history without resuming](docs/limitations.md#after-a-stop-or-interruption) if anything is uncertain. Don't resend. Even on cancellation a Codex fork may retain a goal that redirects work.
 

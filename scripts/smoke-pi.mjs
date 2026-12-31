@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+const range = ">=1.10.0 <2.0.0";
 if (process.argv.length !== 3) {
-  throw new Error("Usage: node scripts/smoke-pi.mjs <isolated Pi 1.10.0 package directory>");
+  throw new Error(`Usage: node scripts/smoke-pi.mjs <isolated Pi package directory> (Pi ${range})`);
 }
 const root = fileURLToPath(new URL("../", import.meta.url));
 const sdk = await realpath(process.argv[2]);
@@ -15,14 +16,21 @@ const metadata = async (dir) => JSON.parse(await readFile(join(dir, "package.jso
 const pi = join(root, "packages/pi");
 const { version, peerDependencies } = await metadata(pi);
 assert.equal(version, (await metadata(root)).version);
-assert.equal(peerDependencies["@earendil-works/pi-coding-agent"], "1.10.0");
-assert.equal(peerDependencies["@earendil-works/pi-tui"], "1.10.0");
-for (const [name, pin] of Object.entries(peerDependencies)) {
+const sdkName = "@earendil-works/pi-coding-agent";
+assert.equal(peerDependencies[sdkName], "^1.10.0", `Expected Pi SDK ${range}`);
+assert.equal(peerDependencies["@earendil-works/pi-tui"], "^1.10.0", `Expected Pi TUI ${range}`);
+let sdkVersion;
+for (const name of Object.keys(peerDependencies)) {
   const installed = await metadata(join(modules, name));
   assert.equal(installed.name, name);
-  assert.equal(installed.version, pin);
+  assert(
+    typeof installed.version === "string" &&
+      /^1\.[1-9]\d+\.(?:0|[1-9]\d*)$/u.test(installed.version),
+    `${name} must satisfy ${range}`,
+  );
+  if (name === sdkName) sdkVersion = installed.version;
 }
-assert.equal(sdk, await realpath(join(modules, "@earendil-works/pi-coding-agent")));
+assert.equal(sdk, await realpath(join(modules, sdkName)));
 execFileSync(
   process.execPath,
   [join(root, "node_modules/typescript/bin/tsc"), "-p", pi, "--baseUrl", modules],
@@ -51,7 +59,7 @@ try {
   });
   const load = (dir) => import(pathToFileURL(join(dir, "dist/index.js")));
   const { VERSION, discoverAndLoadExtensions, SessionManager } = await load(sdk);
-  assert.equal(VERSION, "1.10.0");
+  assert.equal(VERSION, sdkVersion, `Loaded Pi ${range} must match the installed SDK`);
   const { extensions, errors } = await discoverAndLoadExtensions(
     [join(pi, "extension.ts")],
     cwd,
@@ -136,7 +144,7 @@ try {
   assert.equal(sent.role, "user");
   assert.equal(sent.content, correction);
   assert.deepEqual(SessionManager.open(file, sessions).getBranch(), before);
-  console.log("Pi 1.10.0 typechecked and loaded /wash; verified the saved cut and correction.");
+  console.log(`Pi ${VERSION} typechecked and loaded /wash; verified the saved cut and correction.`);
 } finally {
   process.chdir(original);
   await rm(temp, { recursive: true, force: true });

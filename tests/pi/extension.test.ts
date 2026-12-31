@@ -12,17 +12,20 @@ import { join, parse, relative } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PiEntry, PiMessage } from "../../src/pi/session.js";
 
-const { open, output, project } = vi.hoisted(() => ({
+const { open, output, project, piVersion } = vi.hoisted(() => ({
   open: vi.fn(),
   output: vi.fn(),
   project: vi.fn(),
+  piVersion: vi.fn((): unknown => "1.10.0"),
 }));
 vi.mock("node:fs", async (load) => ({
   ...(await load<typeof import("node:fs")>()),
   writeSync: output,
 }));
 vi.mock("@earendil-works/pi-coding-agent", () => ({
-  VERSION: "1.10.0",
+  get VERSION() {
+    return piVersion();
+  },
   SessionManager: { open },
   buildSessionProjection: project,
   getSelectListTheme: () => ({}),
@@ -131,7 +134,7 @@ function fixture(...beforeB: PiEntry[]) {
     getSessionDir: () => dir,
     getSessionFile: (): string | undefined => path,
     getLeafId: () => entries.at(-1)?.id,
-    getBranch: () => entries,
+    getBranch: vi.fn(() => entries),
     getEntries: vi.fn(() => {
       throw new Error("sibling");
     }),
@@ -250,7 +253,28 @@ function fixture(...beforeB: PiEntry[]) {
 }
 
 describe("/wash", () => {
-  it("reviews A/B including a closed tool pair, forks at B and sends literal D only on the fresh branch", async () => {
+  it.each([
+    undefined,
+    ["1.10.0"],
+    "1.9.9",
+    "2.0.0",
+    "1.010.0",
+    "1.10.01",
+    "1.10.1-rc.1",
+    "1.10.1+build",
+  ])("refuses Pi %j before browsing", async (version) => {
+    piVersion.mockReturnValue(version);
+    const f = fixture();
+    await f.run();
+    expect(f.notices[0]).toContain(">=1.10.0 <2.0.0");
+    expect(f.active.getBranch).not.toHaveBeenCalled();
+    expect(f.ui.custom).not.toHaveBeenCalled();
+    expect(f.fork).not.toHaveBeenCalled();
+    expect(f.sent).not.toHaveBeenCalled();
+  });
+
+  it.each(["1.10.0", "1.10.1", "1.11.0"])("reviews A/B and sends D once on Pi %s", async (v) => {
+    piVersion.mockReturnValue(v);
     const f = fixture();
     f.next.ui = { ...f.ui, notify: vi.fn(f.ui.notify) };
     await f.run();
